@@ -71,4 +71,20 @@ test("super admin can upload to the article-images bucket; anonymous visitors ca
   await serviceClient().storage.from("article-images").remove([path]);
 });
 
-test.todo("nobody but the service role can read automation tables");
+test("nobody but the service role can read automation tables or call their functions", async () => {
+  const db = serviceClient();
+  const site = await websiteId("gulf-saas-review");
+  const url = `https://example.com/private-${Date.now()}`;
+  const ins = await db.from("automation_seen_items").insert({ website_id: site, source_url: url, outcome: "drafted" });
+  assert.equal(ins.error, null);
+
+  const { client: admin } = await userClient("super_admin");
+  for (const client of [anonClient(), admin]) {
+    const seen = await client.from("automation_seen_items").select("id").eq("source_url", url);
+    assert.ok(seen.error || seen.data.length === 0, "seen items must not be readable");
+    const lock = await client.rpc("try_acquire_automation_lock", { p_name: "automation", p_ttl_seconds: 60 });
+    assert.notEqual(lock.error, null, "lock function must not be callable");
+    const cleanup = await client.rpc("cleanup_expired_content");
+    assert.notEqual(cleanup.error, null, "cleanup function must not be callable");
+  }
+});

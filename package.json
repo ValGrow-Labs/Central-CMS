@@ -12,7 +12,8 @@
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
     "test:db": "node --test --test-concurrency=1 \"tests/db/*.test.mjs\"",
-    "create-admin": "node --env-file-if-exists=.env.local scripts/create-admin.ts"
+    "create-admin": "node --env-file-if-exists=.env.local scripts/create-admin.ts",
+    "cleanup": "node --env-file-if-exists=.env.local automation/cleanup.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
