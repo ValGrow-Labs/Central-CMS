@@ -13,7 +13,6 @@ import {
   FolderTree,
   Image as ImageIcon,
   Plus,
-  SearchCode,
   Settings,
 } from "lucide-react";
 import { useCms } from "@/lib/cms-store";
@@ -27,7 +26,6 @@ import { WebsiteStatusBadge } from "@/components/StatusBadge";
 import { ArticlesPanel } from "@/components/panels/ArticlesPanel";
 import { CategoriesTagsPanel } from "@/components/panels/CategoriesTagsPanel";
 import { MediaLibraryPanel } from "@/components/panels/MediaLibraryPanel";
-import { SeoManagementPanel } from "@/components/panels/SeoManagementPanel";
 import { WebsiteSettingsPanel } from "@/components/panels/WebsiteSettingsPanel";
 import { PublishingWorkflowPanel } from "@/components/panels/PublishingWorkflowPanel";
 
@@ -36,7 +34,6 @@ type WebsiteTab =
   | "publishing"
   | "taxonomy"
   | "media"
-  | "seo"
   | "settings";
 
 const TABS: Array<{ id: WebsiteTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -44,7 +41,6 @@ const TABS: Array<{ id: WebsiteTab; label: string; icon: React.ComponentType<{ c
   { id: "publishing", label: "Publishing", icon: CheckSquare },
   { id: "taxonomy", label: "Categories & Tags", icon: FolderTree },
   { id: "media", label: "Media Library", icon: ImageIcon },
-  { id: "seo", label: "SEO Management", icon: SearchCode },
   { id: "settings", label: "Website Settings", icon: Settings },
 ];
 
@@ -257,10 +253,6 @@ function WebsiteWorkspaceContent() {
 
       {activeTab === "media" ? (
         <MediaLibraryPanel lockedWebsiteId={website.id} />
-      ) : null}
-
-      {activeTab === "seo" ? (
-        <SeoManagementPanel lockedWebsiteId={website.id} />
       ) : null}
 
       {activeTab === "settings" ? (

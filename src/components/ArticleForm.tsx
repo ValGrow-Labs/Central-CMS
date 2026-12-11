@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -9,23 +9,28 @@ import {
   Eye,
   FolderOpen,
   ImagePlus,
+  MessageSquareWarning,
   Plus,
   Save,
   Send,
   Tag,
+  ThumbsUp,
   Trash2,
   X,
+  XCircle,
 } from "lucide-react";
 import { useCms } from "@/lib/cms-store";
 import {
   Article,
   ArticleInput,
   ArticleStatus,
+  ArticleStructuredData,
   MediaAsset,
 } from "@/lib/types";
 import {
   buildArticleStructuredData,
   extractArticleContentText,
+  formatDateTime,
   slugify,
   toDateInputValue,
   toDateTimeLocalValue,
@@ -54,13 +59,16 @@ export function ArticleForm({
   const {
     websites,
     articles,
+    approvals,
     settings,
+    canApproveWebsite,
     getCategoriesByWebsite,
     getTagsByWebsite,
     getTagIdsForArticle,
     createArticle,
     updateArticle,
     deleteArticle,
+    transitionArticleStatus,
     addTag,
     uploadFeaturedImage,
   } = useCms();
@@ -112,6 +120,11 @@ export function ArticleForm({
   const [metaDescription, setMetaDescription] = useState<string>(
     existingArticle?.meta_description ?? ""
   );
+  const [focusKeyword, setFocusKeyword] = useState<string>(
+    existingArticle?.structured_data?.focus_keyword ??
+      existingArticle?.structured_data?.keywords ??
+      ""
+  );
   const [canonicalUrl, setCanonicalUrl] = useState<string>(
     existingArticle?.canonical_url ?? ""
   );
@@ -138,6 +151,13 @@ export function ArticleForm({
 
   const [uploadingImage, setUploadingImage] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [reviewComment, setReviewComment] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [activeReviewDecision, setActiveReviewDecision] = useState<
+    "approved" | "rejected" | "changes_requested" | null
+  >(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const reviewInFlightRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [showMediaPicker, setShowMediaPicker] = useState<"featured" | "og" | null>(null);
@@ -157,7 +177,23 @@ export function ArticleForm({
     }
   }, [existingArticle, getTagIdsForArticle]);
 
+  useEffect(() => {
+    if (existingArticle?.id && existingArticle?.status) {
+      setStatus(existingArticle?.status);
+    }
+  }, [existingArticle?.id, existingArticle?.status]);
+
   const currentWebsite = websites.find((w) => w.id === websiteId);
+  const canApprove = existingArticle
+    ? canApproveWebsite(existingArticle.website_id)
+    : false;
+  const latestApproval = useMemo(
+    () =>
+      existingArticle
+        ? approvals.find((ap) => ap.article_id === existingArticle.id)
+        : undefined,
+    [approvals, existingArticle]
+  );
 
   const availableCategories = useMemo(
     () => (websiteId ? getCategoriesByWebsite(websiteId) : []),
@@ -264,24 +300,29 @@ export function ArticleForm({
     const trimmedTitle = title.trim();
     const finalSlug = slugify(slug || trimmedTitle);
 
+    const failValidation = (message: string) => {
+      setError(message);
+      toast.error(message);
+    };
+
     if (!websiteId) {
-      setError("Please select a target website.");
+      failValidation("Please select a target website.");
       return;
     }
     if (!trimmedTitle) {
-      setError("Article title is required.");
+      failValidation("Article title is required.");
       return;
     }
     if (!finalSlug) {
-      setError("Article slug is required.");
+      failValidation("Article slug is required.");
       return;
     }
     if (!content.trim()) {
-      setError("Article content is required.");
+      failValidation("Article content is required.");
       return;
     }
     if (targetStatus === "scheduled" && !scheduledAt) {
-      setError("Please select a scheduled publication date and time.");
+      failValidation("Please select a scheduled publication date and time.");
       return;
     }
 
@@ -292,7 +333,7 @@ export function ArticleForm({
         item.id !== existingArticle?.id
     );
     if (duplicateSlug) {
-      setError("An article with this slug already exists for the selected website.");
+      failValidation("An article with this slug already exists for the selected website.");
       return;
     }
 
@@ -306,6 +347,26 @@ export function ArticleForm({
       targetStatus === "scheduled" && scheduledAt
         ? new Date(scheduledAt).toISOString()
         : null;
+
+    const trimmedFocusKeyword = focusKeyword.trim();
+    const nextStructuredData: ArticleStructuredData = {
+      ...(existingArticle?.structured_data ?? {}),
+      schema_type: schemaType,
+    };
+    if (trimmedFocusKeyword) {
+      nextStructuredData.focus_keyword = trimmedFocusKeyword;
+      if (!existingArticle?.structured_data?.keywords) {
+        nextStructuredData.keywords = trimmedFocusKeyword;
+      }
+    } else {
+      delete nextStructuredData.focus_keyword;
+      if (
+        !existingArticle?.structured_data?.focus_keyword &&
+        existingArticle?.structured_data?.keywords
+      ) {
+        delete nextStructuredData.keywords;
+      }
+    }
 
     const payload: ArticleInput = {
       website_id: websiteId,
@@ -325,10 +386,7 @@ export function ArticleForm({
       og_image: ogImage.trim() || null,
       twitter_title: twitterTitle.trim() || null,
       twitter_description: twitterDescription.trim() || null,
-      structured_data: {
-        ...(existingArticle?.structured_data ?? {}),
-        schema_type: schemaType,
-      },
+      structured_data: nextStructuredData,
       allow_indexing: allowIndexing,
       include_in_sitemap: includeInSitemap,
       scheduled_at: isoScheduledAt,
@@ -337,18 +395,70 @@ export function ArticleForm({
       tag_ids: selectedTagIds,
     };
 
+    const isReviewTarget =
+      targetStatus === "approved" ||
+      targetStatus === "rejected" ||
+      targetStatus === "changes_requested";
+
     setSaving(true);
     try {
       if (existingArticle) {
-        const updated = await updateArticle(existingArticle.id, payload);
-        setStatus(updated.status);
-        toast.success(
-          targetStatus === "published"
-            ? "Article published."
-            : targetStatus === "draft"
-            ? "Draft saved."
-            : `Article saved (${targetStatus.replace("_", " ")}).`
-        );
+        if (isReviewTarget && existingArticle.status !== targetStatus) {
+          await updateArticle(existingArticle.id, {
+            ...payload,
+            status: existingArticle.status,
+          });
+          const transitioned = await transitionArticleStatus({
+            articleId: existingArticle.id,
+            nextStatus: targetStatus,
+            comment: reviewComment.trim() || null,
+          });
+          setStatus(transitioned.status);
+          setReviewComment("");
+          toast.success(
+            targetStatus === "approved"
+              ? "Article approved."
+              : targetStatus === "rejected"
+              ? "Article rejected."
+              : "Changes requested for article."
+          );
+        } else {
+          const updated = await updateArticle(existingArticle.id, payload);
+          setStatus(updated.status);
+          toast.success(
+            targetStatus === "published"
+              ? "Article published."
+              : targetStatus === "draft"
+              ? "Draft saved."
+              : `Article saved (${targetStatus.replace("_", " ")}).`
+          );
+        }
+      } else if (isReviewTarget) {
+        const created = await createArticle({
+          ...payload,
+          status: "pending_review",
+        });
+        try {
+          await transitionArticleStatus({
+            articleId: created.id,
+            nextStatus: targetStatus,
+            comment: reviewComment.trim() || null,
+          });
+          toast.success(
+            targetStatus === "approved"
+              ? "Article created and approved."
+              : targetStatus === "rejected"
+              ? "Article created and rejected."
+              : "Article created with changes requested."
+          );
+        } catch (reviewErr) {
+          toast.error(
+            reviewErr instanceof Error
+              ? reviewErr.message
+              : "Article created, but approval decision failed."
+          );
+        }
+        router.push(`${editBasePath}/${created.id}`);
       } else {
         const created = await createArticle(payload);
         toast.success("Article created.");
@@ -378,6 +488,43 @@ export function ArticleForm({
     }
   };
 
+  const handleReviewDecision = async (
+    decision: "approved" | "rejected" | "changes_requested"
+  ) => {
+    if (!existingArticle || reviewInFlightRef.current || submittingReview) return;
+    reviewInFlightRef.current = true;
+    setError(null);
+    setReviewError(null);
+    setSubmittingReview(true);
+    setActiveReviewDecision(decision);
+    try {
+      const updated = await transitionArticleStatus({
+        articleId: existingArticle.id,
+        nextStatus: decision,
+        comment: reviewComment.trim() || null,
+      });
+      setStatus(updated.status);
+      setReviewComment("");
+      toast.success(
+        decision === "approved"
+          ? "Article approved."
+          : decision === "rejected"
+          ? "Article rejected."
+          : "Changes requested for article."
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to submit review decision.";
+      setReviewError(msg);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      reviewInFlightRef.current = false;
+      setSubmittingReview(false);
+      setActiveReviewDecision(null);
+    }
+  };
+
   const previewJsonLd = useMemo(() => {
     if (!currentWebsite) return null;
     return buildArticleStructuredData(
@@ -390,7 +537,14 @@ export function ArticleForm({
         published_at: publishedAt ? `${publishedAt}T00:00:00.000Z` : null,
         updated_at: new Date().toISOString(),
         canonical_url: canonicalUrl || null,
-        structured_data: { schema_type: schemaType },
+        structured_data: {
+          ...(existingArticle?.structured_data ?? {}),
+          schema_type: schemaType,
+          keywords:
+            existingArticle?.structured_data?.keywords ||
+            focusKeyword.trim() ||
+            undefined,
+        },
       },
       currentWebsite
     );
@@ -399,7 +553,9 @@ export function ArticleForm({
     canonicalUrl,
     currentWebsite,
     excerpt,
+    existingArticle?.structured_data,
     featuredImage,
+    focusKeyword,
     publishedAt,
     schemaType,
     slug,
@@ -601,6 +757,20 @@ export function ArticleForm({
               </div>
 
               <div className="sm:col-span-2">
+                <label htmlFor="focus-keyword" className="block text-xs font-medium text-gray-700">
+                  Focus Keyword
+                </label>
+                <input
+                  id="focus-keyword"
+                  type="text"
+                  value={focusKeyword}
+                  onChange={(e) => setFocusKeyword(e.target.value)}
+                  placeholder="Primary SEO focus keyword or keyphrase"
+                  className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
                 <label htmlFor="canonical-url" className="block text-xs font-medium text-gray-700">
                   Canonical URL
                 </label>
@@ -790,14 +960,17 @@ export function ArticleForm({
                 <option value="rejected">Rejected</option>
                 <option value="archived">Archived</option>
               </select>
+              <p className="mt-1 text-[11px] text-gray-500">
+                Choose any status and save, or use Editorial Review below to record decisions with comments.
+              </p>
               {status !== existingArticle?.status ? (
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || submittingReview || uploadingImage}
                   onClick={() => void submitWithStatus(status)}
-                  className="mt-2 w-full rounded-md border border-gray-300 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-100"
+                  className="mt-2 w-full cursor-pointer rounded-md border border-gray-300 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Save as {status.replace("_", " ")}
+                  {saving ? "Saving..." : `Save as ${status.replace("_", " ")}`}
                 </button>
               ) : null}
             </div>
@@ -922,6 +1095,115 @@ export function ArticleForm({
               />
             </div>
           </section>
+
+          {existingArticle ? (
+            <section className="rounded-lg border border-gray-200 bg-white p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-gray-900">Editorial Review</h2>
+                {latestApproval ? (
+                  <span className="text-[11px] font-medium capitalize text-gray-500">
+                    Last: {latestApproval.decision.replace("_", " ")}
+                  </span>
+                ) : null}
+              </div>
+
+              {latestApproval ? (
+                <div className="rounded-md border border-gray-100 bg-gray-50 p-3 text-xs text-gray-600 space-y-1">
+                  <p className="font-medium text-gray-800 capitalize">
+                    {latestApproval.decision.replace("_", " ")} ·{" "}
+                    {formatDateTime(latestApproval.reviewed_at)}
+                  </p>
+                  {latestApproval.comments ? (
+                    <p className="text-gray-600">{latestApproval.comments}</p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {canApprove ? (
+                <>
+                  {reviewError ? (
+                    <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      {reviewError}
+                    </div>
+                  ) : null}
+
+                  <div>
+                    <label
+                      htmlFor="reviewer-comments"
+                      className="block text-xs font-medium text-gray-700"
+                    >
+                      Reviewer Comments (optional)
+                    </label>
+                    <textarea
+                      id="reviewer-comments"
+                      rows={2}
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      placeholder="Add editorial feedback or rejection reason..."
+                      className="mt-1.5 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900 focus:border-gray-900 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        submittingReview ||
+                        saving ||
+                        (existingArticle.status === "approved" &&
+                          latestApproval?.decision === "approved")
+                      }
+                      onClick={() => void handleReviewDecision("approved")}
+                      className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <ThumbsUp className="h-3.5 w-3.5" />
+                      <span>
+                        {activeReviewDecision === "approved" ? "Approving..." : "Approve"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        submittingReview ||
+                        saving ||
+                        (existingArticle.status === "changes_requested" &&
+                          latestApproval?.decision === "changes_requested")
+                      }
+                      onClick={() => void handleReviewDecision("changes_requested")}
+                      className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-medium text-orange-800 hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <MessageSquareWarning className="h-3.5 w-3.5" />
+                      <span>
+                        {activeReviewDecision === "changes_requested"
+                          ? "Submitting..."
+                          : "Changes"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        submittingReview ||
+                        saving ||
+                        (existingArticle.status === "rejected" &&
+                          latestApproval?.decision === "rejected")
+                      }
+                      onClick={() => void handleReviewDecision("rejected")}
+                      className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      <span>
+                        {activeReviewDecision === "rejected" ? "Rejecting..." : "Reject"}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-gray-500">
+                  Only authorized reviewers can submit approval decisions.
+                </p>
+              )}
+            </section>
+          ) : null}
 
           {/* Featured Image */}
           <section className="rounded-lg border border-gray-200 bg-white p-5 space-y-4">

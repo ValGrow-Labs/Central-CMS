@@ -26,7 +26,8 @@ const ALLOWED_ARTICLE_FIELDS = [
   "include_in_sitemap",
   "status",
   "scheduled_at",
-  "published_at",
+  // published_at is intentionally not client-writable: the original publication timestamp
+  // anchors the 7-day public window (Phase 0 finding F-05).
 ] as const;
 
 export async function GET(
@@ -90,10 +91,6 @@ export async function PATCH(
     if (field in body) {
       updates[field] = body[field];
     }
-  }
-
-  if (updates.status === "published" && !updates.published_at && !existing.published_at) {
-    updates.published_at = new Date().toISOString();
   }
 
   const { data, error } = await auth.supabase

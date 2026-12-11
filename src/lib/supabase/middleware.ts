@@ -1,7 +1,18 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isAuthorizedSuperAdmin } from "@/lib/supabase/auth-check";
 
 export async function updateSession(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  if (pathname.startsWith("/api/public")) {
+    return NextResponse.next({ request });
+  }
+
+  const isLoginPath = pathname === "/login" || pathname.startsWith("/login/");
+  const isAuthPath = pathname.startsWith("/auth");
+  const isApiPath = pathname.startsWith("/api/");
+
   let supabaseResponse = NextResponse.next({ request });
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -10,7 +21,18 @@ export async function updateSession(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!url || !key) {
-    return supabaseResponse;
+    if (isLoginPath || isAuthPath) {
+      return supabaseResponse;
+    }
+    if (isApiPath) {
+      return NextResponse.json(
+        { error: "Supabase environment variables are not configured." },
+        { status: 500 }
+      );
+    }
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    return NextResponse.redirect(loginUrl);
   }
 
   const supabase = createServerClient(url, key, {
@@ -33,17 +55,16 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const { data } = await supabase.auth.getClaims();
-  const claims = data?.claims;
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-  const isPublicPath =
-    pathname.startsWith("/login") ||
-    pathname.startsWith("/auth") ||
-    pathname.startsWith("/api/public");
-
-  if (!claims && !isPublicPath) {
-    if (pathname.startsWith("/api/")) {
+  if (authError || !user) {
+    if (isLoginPath || isAuthPath) {
+      return supabaseResponse;
+    }
+    if (isApiPath) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const loginUrl = request.nextUrl.clone();
@@ -52,9 +73,28 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (claims && pathname.startsWith("/login")) {
+  const isAuthorized = await isAuthorizedSuperAdmin(supabase, user.id);
+
+  if (!isAuthorized) {
+    if (isLoginPath || isAuthPath) {
+      return supabaseResponse;
+    }
+    if (isApiPath) {
+      return NextResponse.json(
+        { error: "Forbidden: administrator access required." },
+        { status: 403 }
+      );
+    }
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    loginUrl.searchParams.set("error", "unauthorized");
+    return NextResponse.redirect(loginUrl);
+  }
+
+  if (isLoginPath) {
     const homeUrl = request.nextUrl.clone();
     homeUrl.pathname = "/";
+    homeUrl.search = "";
     return NextResponse.redirect(homeUrl);
   }
 

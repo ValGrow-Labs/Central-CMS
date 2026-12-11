@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createPublicClient } from "@/lib/supabase/public";
+import { publicVisibilityNow } from "@/lib/public-visibility";
 import {
   PUBLIC_ARTICLE_SELECT,
   PUBLIC_CORS_HEADERS,
@@ -41,12 +42,15 @@ export async function GET(
     return publicError("Active website not found.", 404);
   }
 
+  const visibleAt = publicVisibilityNow();
   const { data, error } = await supabase
     .from("articles")
     .select(PUBLIC_ARTICLE_SELECT)
     .eq("website_id", website.id)
     .eq("slug", slug)
     .eq("status", "published")
+    .lte("published_at", visibleAt)
+    .gt("expires_at", visibleAt)
     .maybeSingle();
 
   if (error) {
