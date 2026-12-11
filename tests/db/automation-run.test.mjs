@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { CredentialsError } from "@anthropic-ai/sdk";
 import { serviceClient, websiteId } from "./helpers.mjs";
 import { runAutomation } from "../../automation/run.ts";
+import { DraftOutputError } from "../../automation/lib/claude.ts";
 
 const db = serviceClient();
 const SITE = "gulf-saas-review";
@@ -56,13 +58,23 @@ function sourcesFor(feeds, over = {}) {
   };
 }
 
-/** A writer that records calls; `decide(input)` returns "draft", "off_topic" or "throw". */
+function apiError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+/**
+ * A writer that records calls. `decide(input)` returns "draft", "off_topic", "bad_output"
+ * (unusable model output), "overloaded" (529), "unauthorized" (401) or "no_credentials".
+ */
 function fakeWriter(decide = () => "draft") {
   const calls = [];
   const writer = async (input) => {
     calls.push(input.item.url);
     const kind = decide(input);
-    if (kind === "throw") throw new Error("writer broke");
+    if (kind === "bad_output") throw new DraftOutputError("Claude returned output that is not JSON");
+    if (kind === "overloaded") throw apiError(529, "Overloaded");
+    if (kind === "unauthorized") throw apiError(401, "invalid x-api-key");
+    if (kind === "no_credentials") throw new CredentialsError("Could not resolve authentication method.");
     if (kind === "off_topic") return { kind: "off_topic", reason: "not our topic" };
     return {
       kind: "draft",
@@ -83,10 +95,10 @@ function fakeWriter(decide = () => "draft") {
   return { writer, calls };
 }
 
-async function run(feeds, writer, { opts = {}, over = {}, web } = {}) {
+async function run(feeds, writer, { opts = {}, over = {}, web, sources } = {}) {
   const lines = [];
   const summary = await runAutomation(
-    { db, writer, fetchImpl: web ?? fakeWeb(feeds), log: (l) => lines.push(l), sources: sourcesFor(feeds, over) },
+    { db, writer, fetchImpl: web ?? fakeWeb(feeds), log: (l) => lines.push(l), sources: sources ?? sourcesFor(feeds, over) },
     { dryRun: false, ...opts }
   );
   return { summary, lines, site: summary.sites.find((s) => s.slug === SITE) };
@@ -239,16 +251,62 @@ test("a held lock makes the run exit without work", async () => {
   assert.equal(again.summary.skippedLocked, false);
 });
 
-test("writer failure on one story is counted and the run continues", async () => {
+test("unusable Claude output on one story is remembered and the run continues", async () => {
   const feed = makeFeed(2);
   const failing = feed.items[0].link;
-  const { writer, calls } = fakeWriter((input) => (input.item.url === failing ? "throw" : "draft"));
+  const { writer, calls } = fakeWriter((input) => (input.item.url === failing ? "bad_output" : "draft"));
   const { summary, site } = await run([feed], writer);
   assert.equal(calls.length, 2);
   assert.equal(site.failed, 1);
   assert.equal(site.drafted, 1);
   assert.equal(summary.allFailed, false);
   assert.deepEqual((await seenRows([failing])).map((s) => s.outcome), ["failed"]);
+});
+
+test("a temporary Claude error leaves the story for the next run", async () => {
+  const feed = makeFeed(1);
+  const url = feed.items[0].link;
+  const first = await run([feed], fakeWriter(() => "overloaded").writer);
+  assert.equal(first.site.failed, 1);
+  assert.equal(first.summary.allFailed, true, "nothing worked, so the run fails");
+  assert.equal((await seenRows([url])).length, 0, "not remembered");
+  const second = await run([feed], fakeWriter().writer);
+  assert.equal(second.site.drafted, 1);
+});
+
+for (const [kind, label] of [
+  ["unauthorized", "an invalid Claude key"],
+  ["no_credentials", "a missing Claude key"],
+]) {
+  test(`${label} stops the run as failed and remembers nothing`, async () => {
+    const feed = makeFeed(3);
+    const { writer, calls } = fakeWriter(() => kind);
+    const { summary, lines } = await run([feed], writer);
+    assert.equal(calls.length, 1, "stops after the first rejected call");
+    assert.equal(summary.allFailed, true);
+    assert.ok(summary.fatal, "the reason is reported");
+    assert.ok(lines.some((l) => l.includes("ANTHROPIC_API_KEY")), lines.join("\n"));
+    assert.equal((await seenRows(feed.items.map((i) => i.link))).length, 0);
+    const after = await run([makeFeed(1)], fakeWriter().writer);
+    assert.equal(after.summary.skippedLocked, false, "the lock was released");
+  });
+}
+
+test("too-thin stories and quiet sites don't hide a failure", async () => {
+  const thin = makeFeed(1, { summary: "Short." });
+  const failing = makeFeed(1);
+  const feed = { url: thin.url, items: [...thin.items, ...failing.items] };
+  const quiet = makeFeed(0);
+  const sources = {
+    ...sourcesFor([feed]),
+    "dubai-startups-daily": { ...sourcesFor([quiet])[SITE] },
+  };
+  const { writer } = fakeWriter(() => "overloaded");
+  const web = fakeWeb([feed, quiet], { missingPages: thin.items.map((i) => i.link) });
+  const { summary, site } = await run([feed], writer, { sources, web });
+  assert.equal(site.tooThin, 1);
+  assert.equal(site.failed, 1);
+  assert.equal(summary.allFailed, true);
 });
 
 test("every feed failing marks the run as failed", async () => {

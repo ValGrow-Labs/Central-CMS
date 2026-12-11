@@ -43,7 +43,8 @@ The Studio login (user and password) is in the same list, as `SERVICE_USER_ADMIN
    2. `supabase/migrations/20261211000002_rls.sql`
    3. `supabase/migrations/20261211000003_publish_rules.sql`
    4. `supabase/migrations/20261211000004_automation.sql`
-   5. `supabase/seed.sql`
+   5. `supabase/migrations/20261211000005_hardening.sql`
+   6. `supabase/seed.sql`
 3. Three websites have placeholder domains ending in `.example`. Put in the real domains
    (change the right-hand values):
 

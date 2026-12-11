@@ -88,6 +88,11 @@ export function buildUserMessage(input: DraftInput): string {
   ].join("\n");
 }
 
+/** Claude answered, but the answer can't be used for this story (retrying won't help). */
+export class DraftOutputError extends Error {
+  override name = "DraftOutputError";
+}
+
 export interface ClaudeMessageLike {
   stop_reason: string | null;
   stop_details?: { category?: string | null; explanation?: string | null } | null;
@@ -110,7 +115,7 @@ export function interpretResponse(message: ClaudeMessageLike): DraftResult {
     return { kind: "truncated" };
   }
   if (message.stop_reason !== "end_turn") {
-    throw new Error(`Unexpected stop_reason: ${message.stop_reason}`);
+    throw new DraftOutputError(`Unexpected stop_reason: ${message.stop_reason}`);
   }
   const text = message.content
     .filter((block) => block.type === "text")
@@ -120,13 +125,13 @@ export function interpretResponse(message: ClaudeMessageLike): DraftResult {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error("Claude returned output that is not JSON");
+    throw new DraftOutputError("Claude returned output that is not JSON");
   }
-  if (!isDraftOutput(parsed)) throw new Error("Claude returned JSON in the wrong shape");
+  if (!isDraftOutput(parsed)) throw new DraftOutputError("Claude returned JSON in the wrong shape");
   if (!parsed.relevant) return { kind: "off_topic", reason: parsed.reason };
   for (const field of ["title", "excerpt", "content_html"] as const) {
     if (typeof parsed[field] !== "string" || parsed[field].trim() === "") {
-      throw new Error(`Claude draft has an empty ${field}`);
+      throw new DraftOutputError(`Claude draft has an empty ${field}`);
     }
   }
   return { kind: "draft", draft: parsed, model: message.model };

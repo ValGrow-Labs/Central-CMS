@@ -5,12 +5,12 @@
 //   npm run automation -- --dry-run       calls Claude, prints the drafts, writes nothing
 //   npm run automation -- --site=<slug>   one site only
 //   npm run automation -- --check-feeds   only checks that the feeds work (no Claude, no writes)
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { CredentialsError } from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { pathToFileURL } from "node:url";
 import { SITE_SOURCES } from "./config/sources.ts";
 import { buildArticleRow } from "./lib/article-row.ts";
-import { createClaudeWriter } from "./lib/claude.ts";
+import { DraftOutputError, createClaudeWriter } from "./lib/claude.ts";
 import {
   acquireLock,
   createServiceClient,
@@ -44,8 +44,11 @@ export interface SiteSummary {
 
 export interface RunSummary {
   sites: SiteSummary[];
+  /** The run counts as failed: a site failed and no site drafted or judged a story. Exit code 1. */
   allFailed: boolean;
   skippedLocked: boolean;
+  /** Set when Claude rejected the credentials or the request itself; the run stopped early. */
+  fatal?: string;
 }
 
 export interface RunDeps {
@@ -77,7 +80,33 @@ function emptySummary(slug: string): SiteSummary {
 
 function siteFailed(s: SiteSummary, feedCount: number): boolean {
   const allFeedsDown = feedCount > 0 && s.feedErrors.length >= feedCount;
-  return allFeedsDown || (s.failed > 0 && s.drafted + s.offTopic + s.tooThin === 0);
+  return allFeedsDown || (s.failed > 0 && s.drafted + s.offTopic === 0);
+}
+
+/** A site where Claude did its job at least once this run. Too-thin stories don't count. */
+function siteWorked(s: SiteSummary): boolean {
+  return s.drafted + s.offTopic > 0;
+}
+
+/**
+ * How a failed story is handled:
+ * - fatal: credentials or the request itself were rejected (4xx other than 408/409/429). Every
+ *   further call would fail too, so the run stops and remembers nothing.
+ * - bad_output: Claude answered but the answer can't be used. Remembered as 'failed'.
+ * - transient: rate limits, overload, 5xx, network or database errors. Not remembered, so the
+ *   story is tried again next run.
+ */
+export function classifyFailure(err: unknown): "fatal" | "bad_output" | "transient" {
+  if (err instanceof DraftOutputError) return "bad_output";
+  if (err instanceof CredentialsError) return "fatal";
+  const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
+  if (typeof status === "number" && status >= 400 && status < 500 && ![408, 409, 429].includes(status)) return "fatal";
+  return "transient";
+}
+
+/** Shared between sites: the first fatal error stops every site. */
+interface RunAbort {
+  error: unknown;
 }
 
 function message(err: unknown): string {
@@ -118,7 +147,8 @@ async function runSite(
   config: SiteConfig,
   deps: RunDeps,
   opts: RunOptions,
-  log: (l: string) => void
+  log: (l: string) => void,
+  abort: RunAbort
 ): Promise<SiteSummary> {
   const summary = emptySummary(site.slug);
   const now = deps.now ?? (() => new Date());
@@ -155,7 +185,7 @@ async function runSite(
     };
 
     for (const item of candidates) {
-      if (summary.drafted >= config.maxDraftsPerRun || claudeCalls >= claudeBudget) break;
+      if (abort.error || summary.drafted >= config.maxDraftsPerRun || claudeCalls >= claudeBudget) break;
       try {
         const sourceText = await fetchSourceText(item.url, { fetchImpl: deps.fetchImpl });
         if (isTooThin(item, sourceText)) {
@@ -192,9 +222,18 @@ async function runSite(
         log(`${tag} drafted: ${row.title}`);
         await markSeen(item, "drafted");
       } catch (err) {
+        const kind = classifyFailure(err);
+        if (kind === "fatal") {
+          abort.error ??= err;
+          break;
+        }
         summary.failed++;
-        log(`${tag} failed: ${item.title}: ${message(err)}`);
-        await markSeen(item, "failed").catch((e) => log(`${tag} could not record ${item.url}: ${message(e)}`));
+        if (kind === "bad_output") {
+          log(`${tag} failed: ${item.title}: ${message(err)}`);
+          await markSeen(item, "failed").catch((e) => log(`${tag} could not record ${item.url}: ${message(e)}`));
+        } else {
+          log(`${tag} failed, will retry next run: ${item.title}: ${message(err)}`);
+        }
       }
     }
   } catch (err) {
@@ -208,7 +247,7 @@ export async function runAutomation(deps: RunDeps, opts: RunOptions): Promise<Ru
   const log = deps.log ?? ((line: string) => console.log(line));
   const sources = pickSources(deps.sources ?? SITE_SOURCES, opts.onlySite);
   const failedRun = (sites: SiteSummary[]) =>
-    sites.length > 0 && sites.every((s) => siteFailed(s, sources[s.slug]?.feeds.length ?? 0));
+    sites.some((s) => siteFailed(s, sources[s.slug]?.feeds.length ?? 0)) && !sites.some(siteWorked);
 
   if (opts.checkFeeds) {
     const sites = await checkFeeds(sources, deps, log);
@@ -226,7 +265,13 @@ export async function runAutomation(deps: RunDeps, opts: RunOptions): Promise<Ru
     for (const slug of Object.keys(sources)) {
       if (!contexts.some((c) => c.slug === slug)) log(`[${slug}] skipped: not an active website in the database`);
     }
-    const sites = await Promise.all(contexts.map((site) => runSite(site, sources[site.slug], deps, opts, log)));
+    const abort: RunAbort = { error: null };
+    const sites = await Promise.all(contexts.map((site) => runSite(site, sources[site.slug], deps, opts, log, abort)));
+    if (abort.error) {
+      const fatal = message(abort.error);
+      log(`Stopped: Claude rejected the request (${fatal}). Check ANTHROPIC_API_KEY and the Claude Console account (credits, model access). Nothing was marked as seen.`);
+      return { sites, allFailed: true, skippedLocked: false, fatal };
+    }
     return { sites, allFailed: failedRun(sites), skippedLocked: false };
   } finally {
     if (useLock) await releaseLock(deps.db);
@@ -274,7 +319,7 @@ async function main(): Promise<void> {
     console.log(`Run finished in ${Math.round((Date.now() - started) / 1000)} s${opts.dryRun ? " (dry run, nothing saved)" : ""}.`);
   }
   if (summary.allFailed) {
-    console.error("Every site failed.");
+    console.error(summary.fatal ? "Run stopped." : "Run failed: no site could draft or judge a story.");
     process.exitCode = 1;
   }
 }
