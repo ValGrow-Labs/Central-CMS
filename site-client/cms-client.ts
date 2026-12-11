@@ -441,7 +441,7 @@ export function inlinesToText(inlines: CmsInline[]): string {
 /** One plain-text string per block; list items become "• item" (or "1. item") lines. */
 export function blocksToText(blocks: CmsBlock[]): string[] {
   return blocks.map((block) => {
-    if (block.type !== "ul" && block.type !== "ol") return inlinesToText(block.inlines);
+    if (!("items" in block)) return inlinesToText(block.inlines);
     const numbered = block.type === "ol";
     return block.items.map((item, i) => `${numbered ? `${i + 1}.` : "•"} ${inlinesToText(item)}`).join("\n");
   });
