@@ -75,6 +75,7 @@ export interface ArticleStructuredData {
   publisher_name?: string;
   author_name?: string;
   keywords?: string;
+  focus_keyword?: string;
 }
 
 export interface Article {

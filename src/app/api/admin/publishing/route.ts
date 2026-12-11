@@ -80,6 +80,38 @@ export async function POST(request: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const now = new Date().toISOString();
+
+  if (requiresApprovalRole) {
+    const { data: latestApproval } = await auth.supabase
+      .from("approvals")
+      .select("id, decision")
+      .eq("article_id", articleId)
+      .order("reviewed_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (existing.status === nextStatus && latestApproval?.decision === nextStatus) {
+      return NextResponse.json(
+        {
+          error: `This article already has an active "${nextStatus.replace("_", " ")}" decision.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    const { error: approvalError } = await auth.supabase.from("approvals").insert({
+      article_id: articleId,
+      reviewer_id: auth.user.id,
+      decision: nextStatus,
+      comments: comment,
+      reviewed_at: now,
+    });
+
+    if (approvalError) {
+      return NextResponse.json({ error: approvalError.message }, { status: 403 });
+    }
+  }
+
   const updatePayload: Record<string, unknown> = {
     status: nextStatus,
     updated_at: now,
@@ -107,16 +139,6 @@ export async function POST(request: NextRequest) {
 
   if (updateError) {
     return NextResponse.json({ error: updateError.message }, { status: 400 });
-  }
-
-  if (requiresApprovalRole) {
-    await auth.supabase.from("approvals").insert({
-      article_id: articleId,
-      reviewer_id: auth.user.id,
-      decision: nextStatus,
-      comments: comment,
-      reviewed_at: now,
-    });
   }
 
   if (nextStatus === "published" || nextStatus === "scheduled" || existing.status === "published") {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createPublicClient } from "@/lib/supabase/public";
+import { publicVisibilityNow } from "@/lib/public-visibility";
 import {
   PUBLIC_ARTICLE_SELECT,
   PUBLIC_CORS_HEADERS,
@@ -111,11 +112,14 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const visibleAt = publicVisibilityNow();
   let query = supabase
     .from("articles")
     .select(PUBLIC_ARTICLE_SELECT, { count: "exact" })
     .eq("website_id", website.id)
     .eq("status", "published")
+    .lte("published_at", visibleAt)
+    .gt("expires_at", visibleAt)
     .order("published_at", { ascending: false, nullsFirst: false })
     .range(offset, offset + limit - 1);
 

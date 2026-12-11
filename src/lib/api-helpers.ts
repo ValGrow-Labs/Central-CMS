@@ -215,6 +215,8 @@ export function serializePublicArticle(
     seo: {
       title: resolvedTitle,
       description: resolvedDescription,
+      focus_keyword:
+        row.structured_data?.focus_keyword || row.structured_data?.keywords || null,
       canonical_url: row.canonical_url || defaultCanonical,
       allow_indexing: row.allow_indexing ?? true,
       include_in_sitemap: row.include_in_sitemap ?? true,
@@ -246,8 +248,8 @@ export function serializePublicArticle(
 }
 
 export async function requireAuthorizedAdmin(
-  websiteId?: string,
-  allowedRoles: string[] = ["admin", "editor"]
+  _websiteId?: string,
+  _allowedRoles: string[] = ["admin", "editor"]
 ) {
   const supabase = createServerSupabase();
   const {
@@ -278,48 +280,15 @@ export async function requireAuthorizedAdmin(
     };
   }
 
-  if (profile.role === "super_admin") {
-    return { ok: true as const, supabase, user, profile, isSuperAdmin: true };
+  if (profile.role !== "super_admin") {
+    return {
+      ok: false as const,
+      response: NextResponse.json(
+        { error: "Forbidden: Super Admin authorization required." },
+        { status: 403 }
+      ),
+    };
   }
 
-  if (websiteId) {
-    const { data: membership } = await supabase
-      .from("website_memberships")
-      .select("role, is_active")
-      .eq("user_id", user.id)
-      .eq("website_id", websiteId)
-      .eq("is_active", true)
-      .in("role", allowedRoles)
-      .maybeSingle();
-
-    if (!membership) {
-      return {
-        ok: false as const,
-        response: NextResponse.json(
-          { error: "Forbidden: insufficient role for target website." },
-          { status: 403 }
-        ),
-      };
-    }
-  } else {
-    const { data: memberships } = await supabase
-      .from("website_memberships")
-      .select("website_id")
-      .eq("user_id", user.id)
-      .eq("is_active", true)
-      .in("role", allowedRoles)
-      .limit(1);
-
-    if (!memberships || memberships.length === 0) {
-      return {
-        ok: false as const,
-        response: NextResponse.json(
-          { error: "Forbidden: no active editorial membership." },
-          { status: 403 }
-        ),
-      };
-    }
-  }
-
-  return { ok: true as const, supabase, user, profile, isSuperAdmin: false };
+  return { ok: true as const, supabase, user, profile, isSuperAdmin: true };
 }

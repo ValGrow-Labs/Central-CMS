@@ -68,13 +68,15 @@ export async function POST(request: NextRequest) {
   const auth = await requireAuthorizedAdmin(websiteId);
   if (!auth.ok) return auth.response;
 
+  // New articles start as draft or pending_review. Publication fields (published_at,
+  // expires_at, approval columns) are owned by the database publication guard (P2-002).
   const status = typeof body.status === "string" ? body.status : "draft";
-  const publishedAt =
-    typeof body.published_at === "string" && body.published_at
-      ? body.published_at
-      : status === "published"
-      ? new Date().toISOString()
-      : null;
+  if (status !== "draft" && status !== "pending_review") {
+    return NextResponse.json(
+      { error: "New articles must start as draft or pending_review." },
+      { status: 400 }
+    );
+  }
 
   const { data, error } = await auth.supabase
     .from("articles")
@@ -119,7 +121,6 @@ export async function POST(request: NextRequest) {
         typeof body.scheduled_at === "string" && body.scheduled_at
           ? body.scheduled_at
           : null,
-      published_at: publishedAt,
     })
     .select("*")
     .single();

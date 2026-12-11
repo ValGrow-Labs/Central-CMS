@@ -437,6 +437,16 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     };
 
     const createArticle = async (input: ArticleInput): Promise<Article> => {
+      if (
+        input.status === "approved" ||
+        input.status === "rejected" ||
+        input.status === "changes_requested"
+      ) {
+        throw new Error(
+          "Approval decisions must be submitted through Editorial Review after article creation."
+        );
+      }
+
       const payload = {
         website_id: input.website_id,
         category_id: input.category_id || null,
@@ -494,6 +504,16 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
     const updateArticle = async (id: string, input: ArticleInput): Promise<Article> => {
       const previous = articles.find((a) => a.id === id);
+      if (
+        (input.status === "approved" ||
+          input.status === "rejected" ||
+          input.status === "changes_requested") &&
+        previous?.status !== input.status
+      ) {
+        throw new Error(
+          "Use the Editorial Review Approve, Changes, or Reject buttons to submit an approval decision."
+        );
+      }
       const payload = {
         website_id: input.website_id,
         category_id: input.category_id || null,
@@ -582,10 +602,133 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       scheduledAt?: string | null;
       comment?: string | null;
     }): Promise<Article> => {
-      const target = articles.find((a) => a.id === articleId);
+      let target = articles.find((a) => a.id === articleId);
+      if (!target) {
+        const { data: fetchedTarget, error: fetchError } = await supabase
+          .from("articles")
+          .select("*")
+          .eq("id", articleId)
+          .maybeSingle();
+        if (fetchError) throw new Error(fetchError.message);
+        if (fetchedTarget) {
+          target = fetchedTarget as Article;
+        }
+      }
       if (!target) throw new Error("Article not found.");
 
+      let activeUserId = userId;
+      if (!activeUserId) {
+        const {
+          data: { user: authUser },
+          error: authError,
+        } = await supabase.auth.getUser();
+        if (authError) {
+          throw new Error(authError.message || "Authentication check failed.");
+        }
+        activeUserId = authUser?.id ?? null;
+      }
+      if (!activeUserId) {
+        throw new Error("You must be signed in to update article workflow status.");
+      }
+
+      const isReviewDecision =
+        nextStatus === "approved" ||
+        nextStatus === "rejected" ||
+        nextStatus === "changes_requested";
+
+      if (isReviewDecision && !canApproveWebsite(target.website_id)) {
+        const { data: liveProfile, error: profileErr } = await supabase
+          .from("user_profiles")
+          .select("role, is_active")
+          .eq("id", activeUserId)
+          .maybeSingle();
+
+        let authorized =
+          !profileErr && Boolean(liveProfile?.is_active) && liveProfile?.role === "super_admin";
+
+        if (!authorized && !profileErr && liveProfile?.is_active) {
+          const { data: liveMembership } = await supabase
+            .from("website_memberships")
+            .select("id")
+            .eq("user_id", activeUserId)
+            .eq("website_id", target.website_id)
+            .eq("is_active", true)
+            .in("role", ["admin", "reviewer"])
+            .limit(1);
+          authorized = Boolean(liveMembership && liveMembership.length > 0);
+        }
+
+        if (!authorized) {
+          throw new Error(
+            "Forbidden: only authorized reviewers can submit approval decisions."
+          );
+        }
+      }
+
       const now = new Date().toISOString();
+      const trimmedComment = comment?.trim() || null;
+      let insertedApproval: ApprovalRecord | null = null;
+
+      if (isReviewDecision) {
+        const [{ data: liveArticle, error: liveErr }, { data: latestApproval, error: latestErr }] =
+          await Promise.all([
+            supabase
+              .from("articles")
+              .select("id, status")
+              .eq("id", articleId)
+              .maybeSingle(),
+            supabase
+              .from("approvals")
+              .select("id, reviewer_id, decision, comments, reviewed_at")
+              .eq("article_id", articleId)
+              .order("reviewed_at", { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+          ]);
+
+        if (liveErr) throw new Error(liveErr.message);
+        if (!liveArticle) throw new Error("Article not found.");
+        if (latestErr) throw new Error(latestErr.message);
+
+        if (
+          liveArticle.status === nextStatus &&
+          latestApproval?.decision === nextStatus
+        ) {
+          throw new Error(
+            `This article already has an active "${nextStatus.replace("_", " ")}" decision.`
+          );
+        }
+
+        const { data: approvalData, error: approvalError } = await supabase
+          .from("approvals")
+          .insert({
+            article_id: articleId,
+            reviewer_id: activeUserId,
+            decision: nextStatus,
+            comments: trimmedComment,
+            reviewed_at: now,
+          })
+          .select("*")
+          .single();
+
+        if (approvalError) {
+          const detailParts = [
+            approvalError.message,
+            approvalError.details,
+            approvalError.hint,
+          ].filter(Boolean);
+          throw new Error(
+            detailParts.join(" — ") || "Failed to insert approval record."
+          );
+        }
+        if (!approvalData?.id) {
+          throw new Error(
+            "Approval record was not confirmed by Supabase (no record returned)."
+          );
+        }
+        insertedApproval = approvalData as ApprovalRecord;
+      }
+
       const updatePayload: Record<string, unknown> = {
         status: nextStatus,
         updated_at: now,
@@ -611,34 +754,24 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         .single();
 
       if (updateError) throw new Error(updateError.message);
-      const updated = data as Article;
+      const updated = data as Article | null;
+      if (!updated || updated.id !== articleId || updated.status !== nextStatus) {
+        throw new Error(
+          `Article status update was not confirmed (expected "${nextStatus}", got "${
+            updated?.status ?? "none"
+          }").`
+        );
+      }
 
-      if (
-        userId &&
-        (nextStatus === "approved" ||
-          nextStatus === "rejected" ||
-          nextStatus === "changes_requested")
-      ) {
-        const { data: approvalData, error: approvalError } = await supabase
-          .from("approvals")
-          .insert({
-            article_id: articleId,
-            reviewer_id: userId,
-            decision: nextStatus,
-            comments: comment || null,
-            reviewed_at: now,
-          })
-          .select("*")
-          .single();
-        if (!approvalError && approvalData) {
-          setApprovals((prev) => [approvalData as ApprovalRecord, ...prev]);
-        }
+      if (insertedApproval) {
+        const confirmedApproval = insertedApproval;
+        setApprovals((prev) => [confirmedApproval, ...prev]);
       }
 
       if (nextStatus === "published") {
         await recordPublishingLog(articleId, target.website_id, "publish", {
           from_status: target.status,
-          comment: comment || null,
+          comment: trimmedComment,
         });
       } else if (nextStatus === "scheduled") {
         await recordPublishingLog(articleId, target.website_id, "schedule", {
@@ -948,8 +1081,17 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     };
 
     const signOut = async () => {
+      try {
+        await fetch("/auth/signout", { method: "POST" });
+      } catch {
+        // Proceed with client-side sign-out even if the network request fails.
+      }
       await supabase.auth.signOut();
-      window.location.href = "/login";
+      setUserId(null);
+      setUserEmail(null);
+      setProfile(null);
+      setMemberships([]);
+      window.location.replace("/login");
     };
 
     return {

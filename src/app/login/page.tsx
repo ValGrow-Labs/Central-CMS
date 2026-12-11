@@ -1,38 +1,84 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, KeyRound, Lock, Mail } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { isAuthorizedSuperAdmin } from "@/lib/supabase/auth-check";
+
+function sanitizeNextPath(rawNext: string | null): string {
+  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
+    return "/";
+  }
+  return rawNext;
+}
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") || "/";
+  const nextPath = sanitizeNextPath(searchParams.get("next"));
+  const errorParam = searchParams.get("error");
 
-  const [mode, setMode] = useState<"signin" | "forgot">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    errorParam === "unauthorized"
+      ? "Access denied: your account does not have active Super Admin permissions for Central CMS."
+      : null
+  );
+
+  useEffect(() => {
+    if (errorParam === "unauthorized") {
+      const supabase = createClient();
+      void fetch("/auth/signout", { method: "POST" }).catch(() => undefined);
+      void supabase.auth.signOut();
+    }
+  }, [errorParam]);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
-    setMessage(null);
+    setNotice(null);
 
     try {
-      const supabase = createClient();
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (signInError) {
-        setError(signInError.message);
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail || !password) {
+        setError("Please enter both your administrator email and password.");
         return;
       }
+
+      const supabase = createClient();
+      const { data: signInData, error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
+      if (signInError || !signInData.user) {
+        const rawMessage = signInError?.message || "Authentication failed.";
+        setError(
+          rawMessage === "Invalid login credentials"
+            ? "Invalid login credentials. Please verify your email and password."
+            : rawMessage
+        );
+        return;
+      }
+
+      const isAuthorized = await isAuthorizedSuperAdmin(supabase, signInData.user.id);
+
+      if (!isAuthorized) {
+        await fetch("/auth/signout", { method: "POST" }).catch(() => undefined);
+        await supabase.auth.signOut();
+        setError(
+          "Access denied: your account does not have active Super Admin permissions for Central CMS."
+        );
+        return;
+      }
+
       router.push(nextPath);
       router.refresh();
     } catch (err) {
@@ -42,21 +88,21 @@ function LoginForm() {
     }
   };
 
-  const handleForgotPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
+  const handlePasswordReset = async () => {
     setError(null);
-    setMessage(null);
+    setNotice(null);
 
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      setError("Enter your administrator email address first to send a password reset link.");
+      return;
+    }
+
+    setResetting(true);
     try {
-      const trimmedEmail = email.trim();
-      if (!trimmedEmail) {
-        setError("Please enter your administrator email address.");
-        return;
-      }
       const supabase = createClient();
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(
-        trimmedEmail,
+        normalizedEmail,
         {
           redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset-password`,
         }
@@ -65,13 +111,13 @@ function LoginForm() {
         setError(resetError.message);
         return;
       }
-      setMessage(
-        "If an administrator account exists for that email, a password reset link has been sent."
+      setNotice(
+        `If an account exists for ${normalizedEmail}, a password reset link has been sent to that email.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send password reset email.");
     } finally {
-      setSubmitting(false);
+      setResetting(false);
     }
   };
 
@@ -91,27 +137,13 @@ function LoginForm() {
         </div>
 
         <div className="mt-6 border-t border-gray-100 pt-5">
-          {mode === "signin" ? (
-            <>
-              <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
-                <Lock className="h-4 w-4 text-gray-500" />
-                <h2>Administrator Sign In</h2>
-              </div>
-              <p className="mt-1 text-xs text-gray-500">
-                Access is restricted to authorized CMS administrators.
-              </p>
-            </>
-          ) : (
-            <>
-              <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
-                <KeyRound className="h-4 w-4 text-gray-500" />
-                <h2>Reset Administrator Password</h2>
-              </div>
-              <p className="mt-1 text-xs text-gray-500">
-                Enter your administrator email to receive a Supabase password recovery link.
-              </p>
-            </>
-          )}
+          <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
+            <Lock className="h-4 w-4 text-gray-500" />
+            <h2>Administrator Sign In</h2>
+          </div>
+          <p className="mt-1 text-xs text-gray-500">
+            Access is restricted to authorized CMS administrators.
+          </p>
         </div>
 
         {error ? (
@@ -119,114 +151,82 @@ function LoginForm() {
             {error}
           </div>
         ) : null}
-        {message ? (
+
+        {notice ? (
           <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800">
-            {message}
+            {notice}
           </div>
         ) : null}
 
-        {mode === "signin" ? (
-          <form onSubmit={handleSignIn} className="mt-5 space-y-4">
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700">
-                Email Address
-              </label>
-              <div className="relative mt-1.5">
-                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-                <input
-                  id="email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@company.com"
-                  className="w-full rounded-md border border-gray-300 bg-white py-2 pl-9 pr-3 text-sm text-gray-900 focus:border-gray-900 focus:outline-none"
-                />
-              </div>
+        <form onSubmit={handleSignIn} className="mt-5 space-y-4">
+          <div>
+            <label htmlFor="email" className="block text-sm font-medium text-gray-700">
+              Email Address
+            </label>
+            <div className="relative mt-1.5">
+              <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+              <input
+                id="email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="admin@company.com"
+                className="w-full rounded-md border border-gray-300 bg-white py-2 pl-9 pr-3 text-sm text-gray-900 focus:border-gray-900 focus:outline-none"
+              />
             </div>
+          </div>
 
-            <div>
-              <div className="flex items-center justify-between">
-                <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                  Password
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode("forgot");
-                    setError(null);
-                    setMessage(null);
-                  }}
-                  className="text-xs font-medium text-gray-600 hover:text-gray-900 hover:underline"
-                >
-                  Forgot password?
-                </button>
-              </div>
+          <div>
+            <div className="flex items-center justify-between">
+              <label htmlFor="password" className="block text-sm font-medium text-gray-700">
+                Password
+              </label>
+              <button
+                type="button"
+                disabled={resetting || submitting}
+                onClick={() => void handlePasswordReset()}
+                className="text-xs font-medium text-gray-600 hover:text-gray-900 hover:underline disabled:opacity-50"
+              >
+                {resetting ? "Sending..." : "Forgot password?"}
+              </button>
+            </div>
+            <div className="relative mt-1.5">
               <input
                 id="password"
-                type="password"
+                type={showPassword ? "text" : "password"}
                 required
                 minLength={6}
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="mt-1.5 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-900 focus:outline-none"
+                className="w-full rounded-md border border-gray-300 bg-white py-2 pl-3 pr-10 text-sm text-gray-900 focus:border-gray-900 focus:outline-none"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
             </div>
+          </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-md bg-gray-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-60"
-            >
-              {submitting ? "Signing in..." : "Sign In"}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleForgotPassword} className="mt-5 space-y-4">
-            <div>
-              <label htmlFor="reset-email" className="block text-sm font-medium text-gray-700">
-                Administrator Email
-              </label>
-              <div className="relative mt-1.5">
-                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-                <input
-                  id="reset-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@company.com"
-                  className="w-full rounded-md border border-gray-300 bg-white py-2 pl-9 pr-3 text-sm text-gray-900 focus:border-gray-900 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-md bg-gray-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-60"
-            >
-              {submitting ? "Sending reset link..." : "Send Reset Link"}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMode("signin");
-                setError(null);
-                setMessage(null);
-              }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Sign In</span>
-            </button>
-          </form>
-        )}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full rounded-md bg-gray-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-60"
+          >
+            {submitting ? "Signing in..." : "Sign In"}
+          </button>
+        </form>
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   CheckSquare,
+  ClipboardCheck,
   FileText,
   FolderTree,
   Globe,
@@ -13,7 +14,6 @@ import {
   LogOut,
   Menu,
   Plus,
-  SearchCode,
   Settings,
   ShieldAlert,
   X,
@@ -27,8 +27,8 @@ const NAV_ITEMS = [
   { href: "/articles", label: "Articles", icon: FileText, exact: false },
   { href: "/categories", label: "Categories", icon: FolderTree, exact: false },
   { href: "/media", label: "Media Library", icon: ImageIcon, exact: false },
-  { href: "/seo", label: "SEO Management", icon: SearchCode, exact: false },
   { href: "/publishing", label: "Publishing", icon: CheckSquare, exact: false },
+  { href: "/review", label: "Editorial Review", icon: ClipboardCheck, exact: false },
   { href: "/settings", label: "Settings", icon: Settings, exact: false },
 ];
 
