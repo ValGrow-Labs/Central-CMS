@@ -1,13 +1,12 @@
 -- Starter data: the five websites, their primary domains, settings and categories.
--- Domains ending in .example are placeholders: edit them in the CMS (Websites / Settings) once known.
 -- Safe to run once on a fresh database (Coolify: run after the migrations in Studio's SQL editor).
 
 with sites (name, slug, primary_domain, description, timezone) as (
   values
-    ('AI Watch MENA', 'ai-watch-mena', 'ai-watch-mena.example', 'Artificial intelligence news and policy across the Middle East and North Africa.', 'Asia/Dubai'),
-    ('Dubai Startups Daily', 'dubai-startups-daily', 'dubai-startups-daily.example', 'Daily news on startups, founders and funding in Dubai and the UAE.', 'Asia/Dubai'),
+    ('AI Watch MENA', 'ai-watch-mena', 'aiwatchmena.com', 'Artificial intelligence news and policy across the Middle East and North Africa.', 'Asia/Dubai'),
+    ('Dubai Startups Daily', 'dubai-startups-daily', 'dubaistartupsdaily.com', 'Daily news on startups, founders and funding in Dubai and the UAE.', 'Asia/Dubai'),
     ('Gulf SaaS Review', 'gulf-saas-review', 'gulfsaasreview.com', 'SaaS and B2B software companies, funding and launches in the GCC.', 'Asia/Dubai'),
-    ('MENA Cyber Wire', 'mena-cyberwire', 'mena-cyberwire.example', 'Cybersecurity threats, incidents and policy affecting the Middle East and North Africa.', 'Asia/Dubai'),
+    ('MENA Cyber Wire', 'mena-cyberwire', 'menacyberwire.com', 'Cybersecurity threats, incidents and policy affecting the Middle East and North Africa.', 'Asia/Dubai'),
     ('Saudi Future Tech', 'saudi-future-tech', 'saudifuturetech.com', 'Technology, startups and Vision 2030 transformation in Saudi Arabia.', 'Asia/Riyadh')
 ),
 inserted as (

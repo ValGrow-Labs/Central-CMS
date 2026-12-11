@@ -45,17 +45,6 @@ The Studio login (user and password) is in the same list, as `SERVICE_USER_ADMIN
    4. `supabase/migrations/20261211000004_automation.sql`
    5. `supabase/migrations/20261211000005_hardening.sql`
    6. `supabase/seed.sql`
-3. Three websites have placeholder domains ending in `.example`. Put in the real domains
-   (change the right-hand values):
-
-```sql
-update public.websites set primary_domain = 'your-ai-watch-mena-domain.com' where slug = 'ai-watch-mena';
-update public.websites set primary_domain = 'your-dubai-startups-daily-domain.com' where slug = 'dubai-startups-daily';
-update public.websites set primary_domain = 'your-mena-cyber-wire-domain.com' where slug = 'mena-cyberwire';
-update public.website_domains d set domain = w.primary_domain
-  from public.websites w
-  where d.website_id = w.id and d.is_primary and d.domain like '%.example';
-```
 
 ## 3. Turn on backups
 
