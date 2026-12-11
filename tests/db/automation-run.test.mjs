@@ -31,12 +31,12 @@ function rss(items) {
 }
 
 /** Serves the given feeds; every other URL is an article page (or a 404 when pages: false). */
-function fakeWeb(feeds, { pages = true, failingFeeds = [] } = {}) {
+function fakeWeb(feeds, { pages = true, failingFeeds = [], missingPages = [] } = {}) {
   return async (url) => {
     if (failingFeeds.includes(url)) return new Response("down", { status: 500 });
     const feed = feeds.find((f) => f.url === url);
     if (feed) return new Response(rss(feed.items), { headers: { "content-type": "application/rss+xml" } });
-    if (!pages) return new Response("missing", { status: 404 });
+    if (!pages || missingPages.includes(url)) return new Response("missing", { status: 404 });
     return new Response(`<html><body><article><p>${"Plenty of facts here. ".repeat(40)}</p></article></body></html>`, {
       headers: { "content-type": "text/html" },
     });
@@ -167,6 +167,29 @@ test("thin stories are skipped without calling the writer", async () => {
   assert.deepEqual((await seenRows([feed.items[0].link])).map((s) => s.outcome), ["too_thin"]);
 });
 
+test("thin stories don't use up the story budget", async () => {
+  const thin = makeFeed(5, { summary: "Short." });
+  const good = makeFeed(2);
+  for (const i of good.items) i.pubDate = new Date(Date.now() - 30 * 60_000).toUTCString();
+  const feed = { url: thin.url, items: [...thin.items, ...good.items] };
+  const { writer, calls } = fakeWriter();
+  const { site } = await run([feed], writer, {
+    over: { maxDraftsPerRun: 2 },
+    web: fakeWeb([feed], { missingPages: thin.items.map((i) => i.link) }),
+  });
+  assert.equal(site.tooThin, 5);
+  assert.equal(site.drafted, 2, "the good stories behind the thin ones still get drafted");
+  assert.equal(calls.length, 2);
+});
+
+test("Claude is called at most twice the draft limit per site", async () => {
+  const feed = makeFeed(8);
+  const { writer, calls } = fakeWriter(() => "off_topic");
+  const { site } = await run([feed], writer, { over: { maxDraftsPerRun: 2 } });
+  assert.equal(calls.length, 4);
+  assert.equal(site.offTopic, 4);
+});
+
 test("stops at maxDraftsPerRun", async () => {
   const feed = makeFeed(5);
   const { writer, calls } = fakeWriter();
@@ -187,7 +210,7 @@ test("dry run writes nothing", async () => {
   const { site, lines } = await run([feed], writer, { opts: { dryRun: true } });
   assert.equal(site.drafted, 2);
   assert.equal(calls.length, 2);
-  assert.ok(lines.some((l) => l.includes("DRY RUN")), lines.join("\n"));
+  assert.ok(lines.some((l) => l.includes("DRY RUN") && l.includes("category funding-deals")), lines.join("\n"));
   const urls = feed.items.map((i) => i.link);
   assert.equal((await seenRows(urls)).length, 0);
   assert.equal((await sourcesRows(urls)).length, 0);

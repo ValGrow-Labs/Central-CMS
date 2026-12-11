@@ -66,6 +66,10 @@ export interface RunOptions {
 
 /** Recent headlines are compared over the 5-day public window. */
 const RECENT_TITLE_HOURS = 5 * 24;
+/** Claude calls per site per run: at most this many times maxDraftsPerRun. */
+const CLAUDE_CALLS_PER_DRAFT = 2;
+/** Stories looked at (page fetched) per site per run: at most this many times maxDraftsPerRun. */
+const STORIES_CONSIDERED_PER_DRAFT = 6;
 
 function emptySummary(slug: string): SiteSummary {
   return { slug, fetched: 0, duplicates: 0, offTopic: 0, tooThin: 0, drafted: 0, failed: 0, feedErrors: [] };
@@ -140,14 +144,18 @@ async function runSite(
       limit: Number.POSITIVE_INFINITY,
     });
     summary.duplicates = onTopic.length - fresh.length;
-    const candidates = fresh.slice(0, 2 * config.maxDraftsPerRun);
+    // Cost cap: Claude sees at most 2 × maxDraftsPerRun stories per site per run. Thin stories
+    // cost only a page fetch, so they don't use that budget; the wider cap bounds the fetches.
+    const claudeBudget = CLAUDE_CALLS_PER_DRAFT * config.maxDraftsPerRun;
+    const candidates = fresh.slice(0, STORIES_CONSIDERED_PER_DRAFT * config.maxDraftsPerRun);
+    let claudeCalls = 0;
 
     const markSeen = async (item: FeedItem, outcome: SeenOutcome) => {
       if (!opts.dryRun) await recordSeen(deps.db, site.websiteId, item.url, outcome);
     };
 
     for (const item of candidates) {
-      if (summary.drafted >= config.maxDraftsPerRun) break;
+      if (summary.drafted >= config.maxDraftsPerRun || claudeCalls >= claudeBudget) break;
       try {
         const sourceText = await fetchSourceText(item.url, { fetchImpl: deps.fetchImpl });
         if (isTooThin(item, sourceText)) {
@@ -156,6 +164,7 @@ async function runSite(
           continue;
         }
         const input = { site, item, sourceText };
+        claudeCalls++;
         const result = await deps.writer(input);
         if (result.kind === "off_topic") {
           summary.offTopic++;
@@ -173,7 +182,8 @@ async function runSite(
         const row = buildArticleRow(input, result.draft, slug, result.model);
         if (opts.dryRun) {
           summary.drafted++;
-          log(`${tag} DRY RUN draft: ${row.title} (/${slug}) from ${item.url}\n${row.content}`);
+          const category = site.categories.find((c) => c.id === row.category_id)?.slug ?? "none";
+          log(`${tag} DRY RUN draft: ${row.title} (/${slug}), category ${category}, from ${item.url}\n${row.content}`);
           continue;
         }
         await insertDraft(deps.db, row, { url: item.url, title: item.title, publisher: item.publisher });
@@ -226,7 +236,7 @@ export async function runAutomation(deps: RunDeps, opts: RunOptions): Promise<Ru
 function formatSummary(s: SiteSummary): string {
   const parts = [
     `fetched ${s.fetched}`,
-    `already seen ${s.duplicates}`,
+    `not new ${s.duplicates}`,
     `drafted ${s.drafted}`,
     `off topic ${s.offTopic}`,
     `too thin ${s.tooThin}`,

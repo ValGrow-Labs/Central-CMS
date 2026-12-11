@@ -159,7 +159,7 @@ npm run automation
 ```
 
 It ends with one line per site, for example
-`gulf-saas-review: fetched 154, already seen 70, drafted 3, off topic 1, too thin 0, failed 0`.
+`gulf-saas-review: fetched 154, not new 70, drafted 3, off topic 1, too thin 0, failed 0`.
 
 If a scheduled run finds another run still going, it prints
 `Another run is in progress; exiting.` That's expected.

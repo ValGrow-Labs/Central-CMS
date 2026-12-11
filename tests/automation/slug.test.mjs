@@ -7,10 +7,15 @@ test("slugify makes a lowercase hyphenated ASCII slug", () => {
   assert.equal(slugify("Café Zürich opens"), "cafe-zurich-opens");
 });
 
-test("long titles are cut to 80 characters without a trailing hyphen", () => {
+test("long titles are cut to 80 characters at a word boundary", () => {
   const s = slugify("word ".repeat(40));
   assert.ok(s.length <= 80);
   assert.ok(!s.endsWith("-"));
+  assert.equal(
+    slugify("Veeam regional director discusses security guardrails for AI adoption in the Middle East"),
+    "veeam-regional-director-discusses-security-guardrails-for-ai-adoption-in-the"
+  );
+  assert.equal(slugify("x".repeat(100)), "x".repeat(80), "one very long word is cut hard");
 });
 
 test("Arabic headline gets a story-<hash> slug", () => {

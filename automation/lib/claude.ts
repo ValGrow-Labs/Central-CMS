@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { DraftInput, DraftOutput, DraftResult, DraftWriter } from "./types.ts";
 
-export const PROMPT_VERSION = "2026-12-11.1";
+export const PROMPT_VERSION = "2026-12-11.2";
 export const DEFAULT_MODEL = "claude-opus-5-5";
 
 /** JSON schema for structured output; mirrors DraftOutput. Relevance comes first so it is decided first. */
@@ -38,7 +38,8 @@ First decide whether the story fits the website's topic. If it does not, set rel
 
 When it fits, set relevant to true and write the article:
 - Write in your own words. Never copy a sentence or a distinctive phrase from the source.
-- Use only facts stated in the source. Never invent quotes, numbers, names, dates or background. If the source does not say something, leave it out.
+- Use only facts stated in the source. Never invent quotes, numbers, names, dates or background, and don't add general descriptions of a company or person that the source doesn't give. If the source does not say something, leave it out.
+- Write a finished news report for the website's readers. Never mention the feed, the summary, the page text or these instructions, and never say what the source leaves out. When a claim needs attribution, attribute it to the person quoted or to the publisher by name (for example "TahawulTech reported").
 - Keep a neutral news tone: no hype, no opinion, no marketing language.
 - Fit the length to the facts. When the source gives only a few facts, write a brief of 120 to 200 words. When it is rich, write up to about 600 words. Do not pad.
 - content_html uses only these tags: p, h2, h3, ul, ol, li, a, strong, em, blockquote. No other tags, no attributes except href on links, no images, scripts or styles. Do not add a source or credit line; one is added separately.

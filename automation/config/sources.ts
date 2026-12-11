@@ -9,6 +9,10 @@ const TAHAWULTECH = { name: "TahawulTech", url: "https://www.tahawultech.com/fee
 const INTELLIGENT_CIO = { name: "Intelligent CIO Middle East", url: "https://www.intelligentcio.com/me/feed/" };
 const TECHCRUNCH_MENA = { name: "TechCrunch MENA", url: "https://techcrunch.com/tag/mena/feed/" };
 const WAMDA = { name: "Wamda", url: "https://www.wamda.com/feed" };
+const THE_NATIONAL = { name: "The National", url: "https://www.thenationalnews.com/arc/outboundfeeds/rss/?outputType=xml" };
+const AGBI = { name: "AGBI", url: "https://www.agbi.com/feed/" };
+// Not used: Arabian Business and Dark Reading block their article pages and give short
+// summaries, so every story from them is skipped as too thin.
 
 export const SITE_SOURCES: Record<string, SiteConfig> = {
   "ai-watch-mena": {
@@ -20,7 +24,7 @@ export const SITE_SOURCES: Record<string, SiteConfig> = {
       { ...TAHAWULTECH, broad: true },
       { ...INTELLIGENT_CIO, broad: true },
       { ...TECHCRUNCH_MENA, broad: true },
-      { name: "The National", url: "https://www.thenationalnews.com/arc/outboundfeeds/rss/?outputType=xml", broad: true },
+      { ...THE_NATIONAL, broad: true },
     ],
   },
   "dubai-startups-daily": {
@@ -31,8 +35,8 @@ export const SITE_SOURCES: Record<string, SiteConfig> = {
     feeds: [
       WAMDA,
       TECHCRUNCH_MENA,
-      { name: "Arabian Business", url: "https://www.arabianbusiness.com/feed", broad: true },
-      { name: "AGBI", url: "https://www.agbi.com/feed/", broad: true },
+      { ...AGBI, broad: true },
+      { ...THE_NATIONAL, broad: true },
     ],
   },
   "gulf-saas-review": {
@@ -61,7 +65,6 @@ export const SITE_SOURCES: Record<string, SiteConfig> = {
       { name: "BleepingComputer", url: "https://www.bleepingcomputer.com/feed/", broad: true },
       { name: "The Record", url: "https://therecord.media/feed", broad: true },
       { name: "SecurityWeek", url: "https://www.securityweek.com/feed/", broad: true },
-      { name: "Dark Reading", url: "https://www.darkreading.com/rss.xml", broad: true },
     ],
   },
   "saudi-future-tech": {
@@ -70,8 +73,8 @@ export const SITE_SOURCES: Record<string, SiteConfig> = {
       "Technology and innovation in Saudi Arabia: Vision 2030 projects, startups and investment, AI and deep tech, giga-projects and digital transformation.",
     keywords: ["Saudi", "Riyadh", "Jeddah", "NEOM", "KSA", "Vision 2030", "PIF"],
     feeds: [
-      { name: "AGBI", url: "https://www.agbi.com/feed/", broad: true },
-      { name: "Arabian Business", url: "https://www.arabianbusiness.com/feed", broad: true },
+      { ...AGBI, broad: true },
+      { ...THE_NATIONAL, broad: true },
       { ...TECHCRUNCH_MENA, broad: true },
       { ...WAMDA, broad: true },
     ],
