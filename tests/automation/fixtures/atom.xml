@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Atom Test</title>
+  <entry>
+    <title type="html">Dubai startup &lt;em&gt;Bar&lt;/em&gt; launches app</title>
+    <link rel="alternate" href="https://example.org/bar-launch"/>
+    <link rel="self" href="https://example.org/feed/bar"/>
+    <published>2026-12-09T12:30:00Z</published>
+    <updated>2026-12-09T13:00:00Z</updated>
+    <summary>Bar launched its first app in Dubai.</summary>
+  </entry>
+</feed>

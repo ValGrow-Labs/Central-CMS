@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Test Feed</title>
+    <link>https://example.com</link>
+    <item>
+      <title>Riyadh SaaS firm Foo raises $12M</title>
+      <link>https://example.com/foo-raises?utm_source=rss</link>
+      <description><![CDATA[<p>Foo, a Riyadh-based SaaS company, raised <b>$12M</b> &amp; plans to hire.</p>]]></description>
+      <pubDate>Thu, 10 Dec 2026 08:00:00 GMT</pubDate>
+      <source url="https://www.arabnews.com">Arab News</source>
+    </item>
+    <item>
+      <title>Item without a link</title>
+      <description>Should be dropped.</description>
+      <pubDate>Thu, 10 Dec 2026 07:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Undated item</title>
+      <link>https://example.com/undated</link>
+      <description>No date here.</description>
+    </item>
+  </channel>
+</rss>

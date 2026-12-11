@@ -1,0 +1,63 @@
+// Shared types for the news automation. Erasable TypeScript only (runs under Node type stripping).
+
+export interface FeedSource {
+  name: string;
+  url: string;
+  /** General-news feed: its items must match the site's keywords before Claude sees them. */
+  broad?: boolean;
+}
+
+export interface SiteConfig {
+  topic: string;
+  feeds: FeedSource[];
+  /** Whole-word, case-insensitive; applied to items from feeds marked `broad`. */
+  keywords: string[];
+  maxDraftsPerRun: number;
+  lookbackHours: number;
+}
+
+export interface FeedItem {
+  title: string;
+  url: string;
+  summary: string;
+  publishedAt: string | null;
+  publisher: string;
+  feedName: string;
+}
+
+export interface SiteContext {
+  websiteId: string;
+  slug: string;
+  name: string;
+  topic: string;
+  defaultAuthor: string;
+  categories: { id: string; slug: string; name: string }[];
+}
+
+export interface DraftInput {
+  site: SiteContext;
+  item: FeedItem;
+  sourceText: string | null;
+}
+
+export interface DraftOutput {
+  relevant: boolean;
+  reason: string;
+  title: string;
+  excerpt: string;
+  content_html: string;
+  seo_title: string;
+  meta_description: string;
+  focus_keyword: string;
+  category_slug: string | null;
+}
+
+export type DraftResult =
+  | { kind: "draft"; draft: DraftOutput; model: string }
+  | { kind: "off_topic"; reason: string }
+  | { kind: "refused"; detail: string }
+  | { kind: "truncated" };
+
+export type DraftWriter = (input: DraftInput) => Promise<DraftResult>;
+
+export type SeenOutcome = "drafted" | "off_topic" | "refused" | "truncated" | "too_thin" | "failed";
