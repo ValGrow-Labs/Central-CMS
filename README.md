@@ -69,6 +69,12 @@ articles stay public for 5 days, and the daily `npm run cleanup` deletes them af
 
 Database schema, rules and seed data are in `supabase/` (migrations run in file-name order).
 
+## The five websites
+
+Each website reads published articles from this CMS's public API and shows them next to its own,
+using its own design. They all copy the same tested client, [site-client/cms-client.ts](site-client/cms-client.ts):
+copy it again into each site when it changes. Design: [docs/superpowers/specs/2026-12-11-sites-cms-integration-design.md](docs/superpowers/specs/2026-12-11-sites-cms-integration-design.md).
+
 ## Deploying
 
 See [docs/deploy-coolify.md](docs/deploy-coolify.md): Supabase and the CMS on Coolify, the

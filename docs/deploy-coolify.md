@@ -177,6 +177,32 @@ https://cms.<domain>/api/public/articles?website=gulf-saas-review
 Published articles stay public for **5 days**. The daily cleanup then deletes them, together
 with AI drafts that nobody reviewed within 5 days.
 
+## 12. Connect the five websites
+
+Each website shows the CMS's published articles next to its own once it knows where the CMS is.
+Each site's repo has this change on its `cms-articles` branch; merge that into the branch the site
+deploys from first.
+
+| Website | Repo | Where CMS articles appear |
+|---|---|---|
+| AI Watch MENA | `ValGrow-Labs/Ai_Watch_Mena` | home "Latest", `/news`, `/news/<slug>`, sitemap |
+| Dubai Startups Daily | `ValGrow-Labs/DUBAI_STARTUPS_DAILY` | all public lists, `/article/<slug>` (not in the site's admin) |
+| Gulf SaaS Review | `ValGrow-Labs/Gulf_Saas_Review` | home, `/news`, `/news/<slug>` (not in the site's admin) |
+| MENA Cyber Wire | `ValGrow-Labs/MENA-cyber-wire` | every news list, `/article/cms-<slug>` |
+| Saudi Future Tech | `ValGrow-Labs/saudifuturetech` | home "Latest", `/latest`, `/insights`, sections, `/article/<slug>`, sitemap |
+
+For each website, add one **runtime** environment variable and redeploy:
+
+```
+CENTRAL_CMS_URL=https://cms.<domain>
+```
+
+Without it the website works exactly as before. If the CMS is down, the website keeps showing
+what it last fetched for up to an hour, and its pages never wait more than 3 seconds for the CMS.
+New CMS articles appear within about a minute; expired ones disappear the same way.
+
+Check it: open the website's article list and look for the article you published in step 11.
+
 ---
 
 ## Day-to-day
