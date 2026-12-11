@@ -53,6 +53,8 @@ export interface CmsClientOptions {
   cacheMs?: number;
   /** When the CMS fails, keep serving the last good result for this long. Default 1 hour. */
   staleMs?: number;
+  /** After a failure, don't ask the CMS again for this long. Default 30 s. */
+  retryAfterMs?: number;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -76,23 +78,43 @@ export function createCmsClient(options: CmsClientOptions): CmsClient {
   const timeoutMs = options.timeoutMs ?? 3_000;
   const cacheMs = options.cacheMs ?? 60_000;
   const staleMs = options.staleMs ?? 3_600_000;
+  const retryAfterMs = options.retryAfterMs ?? 30_000;
   const now = options.now ?? Date.now;
   const log = options.log ?? ((message: string) => console.warn(message));
   const cache = new Map<string, { at: number; value: unknown }>();
+  /** When each request last failed, so a hung CMS costs one timeout per 30 s, not one per page view. */
+  const failedAt = new Map<string, number>();
+  /** Requests in flight, shared by callers asking at the same moment. */
+  const inFlight = new Map<string, Promise<{ ok: boolean; value?: unknown }>>();
 
   async function cached<T>(key: string, load: () => Promise<T>, fallback: T): Promise<T> {
     const hit = cache.get(key);
     const t = now();
     if (hit && t - hit.at < cacheMs) return hit.value as T;
-    try {
-      const value = await load();
-      cache.set(key, { at: t, value });
-      return value;
-    } catch (err) {
-      log(`Central CMS: ${key} failed: ${err instanceof Error ? err.message : String(err)}`);
-      if (hit && t - hit.at < staleMs) return hit.value as T;
-      return fallback;
+    const lastResort = (): T => (hit && now() - hit.at < staleMs ? (hit.value as T) : fallback);
+    const failed = failedAt.get(key);
+    if (failed !== undefined && t - failed < retryAfterMs) return lastResort();
+
+    let pending = inFlight.get(key);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const value = await load();
+          cache.set(key, { at: now(), value });
+          failedAt.delete(key);
+          return { ok: true, value };
+        } catch (err) {
+          failedAt.set(key, now());
+          log(`Central CMS: ${key} failed: ${err instanceof Error ? err.message : String(err)}`);
+          return { ok: false };
+        } finally {
+          inFlight.delete(key);
+        }
+      })();
+      inFlight.set(key, pending);
     }
+    const result = await pending;
+    return result.ok ? (result.value as T) : lastResort();
   }
 
   async function getJson(path: string): Promise<{ notFound: boolean; body: unknown }> {

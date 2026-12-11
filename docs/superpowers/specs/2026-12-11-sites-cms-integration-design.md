@@ -40,7 +40,7 @@ The automation drafts articles, editors approve them on the CMS Review page, and
 1. **Client.**
    - Copy [site-client/cms-client.ts](../../../site-client/cms-client.ts) from this repo into the site unchanged, somewhere only server code imports it. It is tested here (`tests/site-client.test.mjs`).
    - For a plain-JavaScript site, generate a `.js` copy with `node -e` and `node:module`'s `stripTypeScriptTypes`, and note the source and date at the top.
-   - The client gives `createCmsClient({ baseUrl, site, fetchInit })` with `listArticles(limit)` and `getArticle(slug)`. It never throws, times out after 3 s, caches for 60 s, and serves the last good result for an hour when the CMS fails. It also provides `htmlToBlocks`, `blocksToText` and `inlinesToText`.
+   - The client gives `createCmsClient({ baseUrl, site, fetchInit })` with `listArticles(limit)` and `getArticle(slug)`. It never throws, times out after 3 s, caches for 60 s, serves the last good result for an hour when the CMS fails, waits 30 s after a failure before asking again, and shares one request between callers asking at the same moment. It also provides `htmlToBlocks`, `blocksToText` and `inlinesToText`.
 2. **Configuration.**
    - `CENTRAL_CMS_URL` is a server-only environment variable, for example `https://cms.example.com`. Unset means off, and the site behaves as today. Never give it a `NEXT_PUBLIC_`/`VITE_` name.
    - The site's CMS slug is a constant in code (see the table below).

@@ -236,3 +236,36 @@ test("one article by slug; missing and unsafe slugs return null", async () => {
   assert.equal(await c.getArticle("Has Spaces"), null);
   assert.equal(urls.length, 2, "unsafe slugs never reach the network");
 });
+
+test("after a failure the CMS is left alone for 30 seconds, so a hung CMS doesn't slow every page", async () => {
+  let down = true;
+  const { fn, urls } = fakeFetch(() => {
+    if (down) throw new Error("connect ETIMEDOUT");
+    return json({ articles: [apiArticle()] });
+  });
+  const { c, advance } = client(fn);
+  assert.deepEqual(await c.listArticles(), []);
+  advance(10_000);
+  assert.deepEqual(await c.listArticles(), [], "answered at once from memory");
+  assert.equal(urls.length, 1, "no second request within 30 s");
+  down = false;
+  advance(21_000);
+  assert.equal((await c.listArticles()).length, 1, "tries again after 30 s");
+  assert.equal(urls.length, 2);
+});
+
+test("callers asking at the same moment share one request", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const { fn, urls } = fakeFetch(async () => {
+    await gate;
+    return json({ articles: [apiArticle()] });
+  });
+  const { c } = client(fn);
+  const both = Promise.all([c.listArticles(), c.listArticles()]);
+  release();
+  const [a, b] = await both;
+  assert.equal(urls.length, 1);
+  assert.equal(a.length, 1);
+  assert.equal(b.length, 1);
+});
