@@ -2,12 +2,12 @@
  * Pure helpers for the Editorial Review page (src/app/review/page.tsx).
  *
  * They only describe state; they never decide whether an article may be published. The
- * database is the authority: with migration P2-002 applied, publishing needs a latest approval
- * that matches the article's current content hash and website and is at most 7 days old, and
- * P2-003 hides an article from the public once `expires_at` passes.
+ * database is the authority (supabase/migrations/20261211000003_publish_rules.sql): publishing
+ * needs a latest approval that matches the article's current content hash and website and is at
+ * most 7 days old, and an article is public for 5 days from its first publication.
  */
 
-export const VISIBILITY_DAYS = 7;
+export const VISIBILITY_DAYS = 5;
 export const APPROVAL_MAX_AGE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 

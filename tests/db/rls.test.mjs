@@ -1,17 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { anonClient, hoursFromNow, makeArticle, serviceClient, userClient, websiteId } from "./helpers.mjs";
-
-// Puts an article live without going through review. Replaced by publishWithApproval once the
-// publish guard exists (Task 3).
-async function liveArticle(overrides = {}) {
-  return makeArticle({ status: "published", published_at: hoursFromNow(-1), expires_at: hoursFromNow(24), ...overrides });
-}
+import {
+  anonClient,
+  hoursFromNow,
+  makeArticle,
+  publishWithApproval,
+  serviceClient,
+  userClient,
+  websiteId,
+} from "./helpers.mjs";
 
 test("anonymous visitors see only live published articles", async () => {
   const draft = await makeArticle();
-  const live = await liveArticle();
-  const expired = await liveArticle({ published_at: hoursFromNow(-240), expires_at: hoursFromNow(-120) });
+  const live = await publishWithApproval({}, { published_at: hoursFromNow(-1) });
+  // Published 10 days ago: its 5-day window closed 5 days ago.
+  const expired = await publishWithApproval({}, { published_at: hoursFromNow(-240) });
 
   const { data, error } = await anonClient().from("articles").select("id").in("id", [draft.id, live.id, expired.id]);
   assert.equal(error, null);

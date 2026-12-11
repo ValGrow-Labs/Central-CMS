@@ -4,7 +4,7 @@
  * Editorial Review: read-only overview of the review queue across the five websites.
  *
  * Shows, per article: website, status, provenance (backend draft or manual), the latest decision
- * and whether that approval is still usable, the seven-day expiry state, likely duplicates on the
+ * and whether that approval is still usable, the five-day expiry state, likely duplicates on the
  * same website, the full approval history and the article's sources.
  *
  * Read-only by design. Approve / reject / publish stay on the existing Publishing page and
@@ -164,7 +164,7 @@ export default function ReviewPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-gray-900">Editorial Review</h1>
         <p className="text-sm text-gray-500">
-          Read-only overview of the review queue, approval validity, seven-day expiry and sources. Approve, reject and
+          Read-only overview of the review queue, approval validity, five-day expiry and sources. Approve, reject and
           publish on the{" "}
           <Link href="/publishing" className="font-medium text-gray-900 underline">
             Publishing
@@ -271,7 +271,7 @@ export default function ReviewPage() {
                     const e = expiryState(selected, now);
                     return e.kind === "live" || e.kind === "expired" ? formatDateTime(e.expiresAt) : "—";
                   })()}{" "}
-                  (7 days from first publication; republishing does not extend it)
+                  (5 days from first publication; republishing does not extend it)
                 </p>
               </div>
 

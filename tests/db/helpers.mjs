@@ -77,3 +77,28 @@ export async function makeArticle(overrides = {}) {
 }
 
 export const hoursFromNow = (h) => new Date(Date.now() + h * 3_600_000).toISOString();
+
+/** Records a review decision with the service client (reviewer_id null). */
+export async function approve(articleId, { decision = "approved", reviewed_at = new Date().toISOString() } = {}) {
+  const { data, error } = await serviceClient()
+    .from("approvals")
+    .insert({ article_id: articleId, decision, reviewed_at })
+    .select("*")
+    .single();
+  if (error) throw new Error(`approve: ${error.message}`);
+  return data;
+}
+
+/** Creates an article, approves it and publishes it. Extra publish fields (e.g. published_at) go in `publish`. */
+export async function publishWithApproval(overrides = {}, publish = {}) {
+  const article = await makeArticle(overrides);
+  await approve(article.id);
+  const { data, error } = await serviceClient()
+    .from("articles")
+    .update({ status: "published", ...publish })
+    .eq("id", article.id)
+    .select("*")
+    .single();
+  if (error) throw new Error(`publishWithApproval: ${error.message}`);
+  return data;
+}

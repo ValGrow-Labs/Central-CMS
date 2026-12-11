@@ -20,20 +20,20 @@ test("unpublished articles are never public", () => {
   assert.equal(expiryState({ status: "published", published_at: null }, NOW).kind, "not_public");
 });
 
-test("published article is live inside its seven-day window", () => {
-  const s = expiryState({ status: "published", published_at: iso(-24), expires_at: iso(144) }, NOW);
+test("published article is live inside its five-day window", () => {
+  const s = expiryState({ status: "published", published_at: iso(-24), expires_at: iso(96) }, NOW);
   assert.equal(s.kind, "live");
-  assert.equal(s.hoursLeft, 144);
+  assert.equal(s.hoursLeft, 96);
   assert.equal(s.computed, false);
 });
 
-test("expired exactly at published_at + 7 days", () => {
-  assert.equal(expiryState({ status: "published", published_at: iso(-168), expires_at: iso(0) }, NOW).kind, "expired");
-  assert.equal(expiryState({ status: "published", published_at: iso(-167), expires_at: iso(1) }, NOW).kind, "live");
+test("expired exactly at published_at + 5 days", () => {
+  assert.equal(expiryState({ status: "published", published_at: iso(-120), expires_at: iso(0) }, NOW).kind, "expired");
+  assert.equal(expiryState({ status: "published", published_at: iso(-119), expires_at: iso(1) }, NOW).kind, "live");
 });
 
-test("a stored expiry beyond seven days is capped (republishing cannot extend visibility)", () => {
-  const s = expiryState({ status: "published", published_at: iso(-170), expires_at: iso(500) }, NOW);
+test("a stored expiry beyond five days is capped (republishing cannot extend visibility)", () => {
+  const s = expiryState({ status: "published", published_at: iso(-122), expires_at: iso(500) }, NOW);
   assert.equal(s.kind, "expired");
   assert.equal(s.expiresAt, iso(-2));
 });
@@ -42,7 +42,7 @@ test("missing expiry is computed from the original publication time", () => {
   const s = expiryState({ status: "published", published_at: iso(-10), expires_at: null }, NOW);
   assert.equal(s.kind, "live");
   assert.equal(s.computed, true);
-  assert.equal(s.expiresAt, iso(158));
+  assert.equal(s.expiresAt, iso(110));
 });
 
 test("future publication time is not yet visible", () => {
