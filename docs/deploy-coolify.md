@@ -169,8 +169,7 @@ with AI drafts that nobody reviewed within 5 days.
 ## 12. Connect the five websites
 
 Each website shows the CMS's published articles next to its own once it knows where the CMS is.
-Each site's repo has this change on its `cms-articles` branch; merge that into the branch the site
-deploys from first.
+This code is already on each site's `main` branch.
 
 | Website | Repo | Where CMS articles appear |
 |---|---|---|
