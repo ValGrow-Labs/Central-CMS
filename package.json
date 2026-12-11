@@ -14,7 +14,7 @@
     "test:db": "node --test --test-concurrency=1 \"tests/db/*.test.mjs\"",
     "create-admin": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local scripts/create-admin.ts",
     "cleanup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local automation/cleanup.ts",
-    "test": "node --test tests/review.test.mjs \"tests/automation/*.test.mjs\"",
+    "test": "node --test \"tests/*.test.mjs\" \"tests/automation/*.test.mjs\"",
     "automation": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local automation/run.ts"
   },
   "dependencies": {

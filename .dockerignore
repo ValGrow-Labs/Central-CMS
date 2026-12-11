@@ -1,0 +1,17 @@
+.git
+.next
+node_modules
+.env
+.env.*
+!.env.example
+tests
+docs
+.superpowers
+.vscode
+graphify-out
+supabase/.temp
+supabase/.branches
+*.tsbuildinfo
+npm-debug.log*
+Dockerfile
+.dockerignore
