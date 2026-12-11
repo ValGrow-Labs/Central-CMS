@@ -64,6 +64,12 @@ Record of the build on branch `news-automation` (11 Dec 2026): every decision ma
 - reviewer disagreed with Task 3's HTTP checks instead of a UI click-through — partly stands: no browser tool here; Task 9 exercised the review/approve/publish calls the CMS makes against a real Claude draft; a human click-through (incl. media delete, now fixed in the database) is still owed at deploy step 11 — cost if wrong: a UI-only bug surfaces at deploy.
 - reviewer partly disagreed with MENA Cyber Wire's region-only filter on global feeds — open for the owner: as built that site drafted 0 in both live runs; one-line change in sources.ts — cost if wrong: MENA Cyber Wire stays nearly empty.
 
+## After the merge (owner said "do the best", 11 Dec)
+
+- **MENA Cyber Wire covers global cyber news.** All five of its feeds are security-only, so none uses the region keyword filter any more; the topic now covers regional news plus major global threats, breaches, ransomware and law-enforcement actions that matter to organisations in the region, and excludes sponsored or vendor-promotional pieces. Live dry run: 3 drafts, the Pentera vendor piece turned down — cost if wrong: more global stories in the review queue; the reviewer rejects the ones that don't fit.
+- **Claude checks each story against what the site already covered.** Each request lists up to 40 of the site's headlines from the last 5 days, newest first, plus drafts made earlier in the same run, in a fenced `<covered_headlines>` block. Claude returns `already_covered`, and such stories count as "not new" and aren't sent again. Prompt version 2026-12-11.3. Found because the GitHub breach story was drafted twice from two outlets whose headlines differed too much for the title check; the live dry run then caught it — cost: about 1,000 extra input tokens per Claude call; if Claude misjudges, a story is skipped or a duplicate reaches the review queue.
+- Already-covered stories are stored in the seen table with outcome `off_topic` — the table only needs to know the story was judged, and this avoids a schema change — cost if wrong: seen-table counts mix the two reasons.
+
 ## Deferred minor items
 
 - a run with zero active configured sites exits 0.

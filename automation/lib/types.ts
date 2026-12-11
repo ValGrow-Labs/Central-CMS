@@ -38,10 +38,13 @@ export interface DraftInput {
   site: SiteContext;
   item: FeedItem;
   sourceText: string | null;
+  /** Headlines this site covered recently, newest first, for Claude to check the story against. */
+  coveredHeadlines?: string[];
 }
 
 export interface DraftOutput {
   relevant: boolean;
+  already_covered: boolean;
   reason: string;
   title: string;
   excerpt: string;
@@ -55,6 +58,7 @@ export interface DraftOutput {
 export type DraftResult =
   | { kind: "draft"; draft: DraftOutput; model: string }
   | { kind: "off_topic"; reason: string }
+  | { kind: "duplicate"; reason: string }
   | { kind: "refused"; detail: string }
   | { kind: "truncated" };
 

@@ -68,19 +68,23 @@ function apiError(status, message) {
  */
 function fakeWriter(decide = () => "draft") {
   const calls = [];
+  const inputs = [];
   const writer = async (input) => {
     calls.push(input.item.url);
+    inputs.push(input);
     const kind = decide(input);
     if (kind === "bad_output") throw new DraftOutputError("Claude returned output that is not JSON");
     if (kind === "overloaded") throw apiError(529, "Overloaded");
     if (kind === "unauthorized") throw apiError(401, "invalid x-api-key");
     if (kind === "no_credentials") throw new CredentialsError("Could not resolve authentication method.");
     if (kind === "off_topic") return { kind: "off_topic", reason: "not our topic" };
+    if (kind === "duplicate") return { kind: "duplicate", reason: "same story" };
     return {
       kind: "draft",
       model: "fake-model",
       draft: {
         relevant: true,
+        already_covered: false,
         reason: "",
         title: `Rewritten ${input.item.title}`,
         excerpt: "Excerpt.",
@@ -92,7 +96,7 @@ function fakeWriter(decide = () => "draft") {
       },
     };
   };
-  return { writer, calls };
+  return { writer, calls, inputs };
 }
 
 async function run(feeds, writer, { opts = {}, over = {}, web, sources } = {}) {
@@ -316,4 +320,31 @@ test("every feed failing marks the run as failed", async () => {
   assert.equal(calls.length, 0);
   assert.equal(site.feedErrors.length, 1);
   assert.equal(summary.allFailed, true);
+});
+
+test("the same story from a second outlet in one run is judged against the first draft", async () => {
+  const feed = makeFeed(2);
+  const first = feed.items[0].title;
+  const { writer, inputs } = fakeWriter((input) =>
+    (input.coveredHeadlines ?? []).includes(`Rewritten ${first}`) ? "duplicate" : "draft"
+  );
+  const { site, lines } = await run([feed], writer);
+  assert.equal(site.drafted, 1);
+  assert.equal(site.duplicates, 1, "counted as not new");
+  assert.equal(inputs.length, 2);
+  assert.ok(inputs[1].coveredHeadlines.includes(`Rewritten ${first}`), "the second call sees the first draft");
+  assert.ok(lines.some((l) => l.includes("already covered")));
+  const seen = await seenRows(feed.items.map((i) => i.link));
+  assert.equal(seen.length, 2, "the duplicate is remembered, so Claude is not asked again");
+});
+
+test("headlines from earlier runs are passed to Claude, newest first and capped", async () => {
+  const earlier = makeFeed(1);
+  await run([earlier], fakeWriter().writer);
+  const later = makeFeed(1);
+  const { writer, inputs } = fakeWriter();
+  await run([later], writer);
+  const covered = inputs[0].coveredHeadlines;
+  assert.equal(covered[0], `Rewritten ${earlier.items[0].title}`, "newest first");
+  assert.ok(covered.length <= 40, String(covered.length));
 });

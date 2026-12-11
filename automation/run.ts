@@ -15,7 +15,7 @@ import {
   acquireLock,
   createServiceClient,
   insertDraft,
-  loadRecentTitles,
+  loadRecentArticles,
   loadSeenUrls,
   loadSiteContexts,
   loadTakenSlugs,
@@ -69,6 +69,8 @@ export interface RunOptions {
 
 /** Recent headlines are compared over the 5-day public window. */
 const RECENT_TITLE_HOURS = 5 * 24;
+/** How many recent headlines Claude checks each story against (bounds the tokens per call). */
+const COVERED_HEADLINES_SENT = 40;
 /** Claude calls per site per run: at most this many times maxDraftsPerRun. */
 const CLAUDE_CALLS_PER_DRAFT = 2;
 /** Stories looked at (page fetched) per site per run: at most this many times maxDraftsPerRun. */
@@ -161,11 +163,14 @@ async function runSite(
 
     const broad = new Set(config.feeds.filter((f) => f.broad).map((f) => f.name));
     const onTopic = filterBroadItems(items, broad, config.keywords);
-    const [seenUrls, recentTitles, taken] = await Promise.all([
+    const [seenUrls, recent, taken] = await Promise.all([
       loadSeenUrls(deps.db, site.websiteId),
-      loadRecentTitles(deps.db, site.websiteId, new Date(now().getTime() - RECENT_TITLE_HOURS * 3_600_000)),
+      loadRecentArticles(deps.db, site.websiteId, new Date(now().getTime() - RECENT_TITLE_HOURS * 3_600_000)),
       loadTakenSlugs(deps.db, site.websiteId),
     ]);
+    const recentTitles = recent.flatMap((a) => [a.title, ...a.sourceTitles]);
+    // Headlines Claude checks each story against, newest first; drafts from this run are added as they're made.
+    const covered = recent.map((a) => a.title);
     const fresh = selectCandidates(onTopic, {
       seenUrls,
       recentTitles,
@@ -193,12 +198,19 @@ async function runSite(
           await markSeen(item, "too_thin");
           continue;
         }
-        const input = { site, item, sourceText };
+        const input = { site, item, sourceText, coveredHeadlines: covered.slice(0, COVERED_HEADLINES_SENT) };
         claudeCalls++;
         const result = await deps.writer(input);
         if (result.kind === "off_topic") {
           summary.offTopic++;
           log(`${tag} off topic: ${item.title} (${result.reason})`);
+          await markSeen(item, "off_topic");
+          continue;
+        }
+        if (result.kind === "duplicate") {
+          summary.duplicates++;
+          log(`${tag} already covered: ${item.title} (${result.reason})`);
+          // The seen table only records that the story was judged; "off_topic" avoids a schema change.
           await markSeen(item, "off_topic");
           continue;
         }
@@ -211,6 +223,7 @@ async function runSite(
         const slug = uniqueSlug(result.draft.title, taken, item.url);
         const row = buildArticleRow(input, result.draft, slug, result.model);
         if (opts.dryRun) {
+          covered.unshift(result.draft.title.trim());
           summary.drafted++;
           const category = site.categories.find((c) => c.id === row.category_id)?.slug ?? "none";
           log(`${tag} DRY RUN draft: ${row.title} (/${slug}), category ${category}, from ${item.url}\n${row.content}`);
@@ -218,6 +231,7 @@ async function runSite(
         }
         await insertDraft(deps.db, row, { url: item.url, title: item.title, publisher: item.publisher });
         taken.add(slug);
+        covered.unshift(result.draft.title.trim());
         summary.drafted++;
         log(`${tag} drafted: ${row.title}`);
         await markSeen(item, "drafted");

@@ -54,17 +54,16 @@ export const SITE_SOURCES: Record<string, SiteConfig> = {
   "mena-cyberwire": {
     ...DEFAULTS,
     topic:
-      "Cybersecurity affecting the Middle East and North Africa: attacks, breaches, vulnerabilities, threat actors and security policy in the region, and major global threats that hit organisations there.",
-    keywords: [
-      "Middle East", "MENA", "Gulf", "GCC", "UAE", "Emirates", "Dubai", "Abu Dhabi", "Saudi", "Qatar", "Kuwait",
-      "Bahrain", "Oman", "Egypt", "Iran", "Israel", "Jordan", "Lebanon", "Iraq", "Morocco", "Turkey",
-    ],
+      "Cybersecurity news for security teams and IT leaders in the Middle East and North Africa: attacks, breaches, threat actors and security policy in the region, plus major global cyber news that matters to organisations there (widely exploited vulnerabilities, large breaches, ransomware campaigns, law-enforcement actions). Not minor local incidents elsewhere with no wider relevance, and not sponsored or vendor-promotional pieces about a product.",
+    // All feeds are security-only, so none needs the keyword filter: global cyber news is in scope
+    // and Claude turns down stories that don't matter to the region (owner's call, 11 Dec 2026).
+    keywords: [],
     feeds: [
       { name: "Security MEA", url: "https://securitymea.com/feed/" },
-      { name: "The Hacker News", url: "https://feeds.feedburner.com/TheHackersNews", broad: true },
-      { name: "BleepingComputer", url: "https://www.bleepingcomputer.com/feed/", broad: true },
-      { name: "The Record", url: "https://therecord.media/feed", broad: true },
-      { name: "SecurityWeek", url: "https://www.securityweek.com/feed/", broad: true },
+      { name: "The Hacker News", url: "https://feeds.feedburner.com/TheHackersNews" },
+      { name: "BleepingComputer", url: "https://www.bleepingcomputer.com/feed/" },
+      { name: "The Record", url: "https://therecord.media/feed" },
+      { name: "SecurityWeek", url: "https://www.securityweek.com/feed/" },
     ],
   },
   "saudi-future-tech": {

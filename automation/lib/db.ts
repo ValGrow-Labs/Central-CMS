@@ -80,23 +80,27 @@ export async function loadSeenUrls(db: SupabaseClient, websiteId: string): Promi
   return new Set([...seen, ...sources].map((r) => r.source_url));
 }
 
-/** Headlines of this site's articles since `since`, and the source headlines they were written from. */
-export async function loadRecentTitles(db: SupabaseClient, websiteId: string, since: Date): Promise<string[]> {
+export interface RecentArticle {
+  title: string;
+  sourceTitles: string[];
+}
+
+/** This site's articles since `since`, newest first, with the source headlines they were written from. */
+export async function loadRecentArticles(db: SupabaseClient, websiteId: string, since: Date): Promise<RecentArticle[]> {
   const rows = await selectAll<{ title: string; article_sources: Array<{ source_title: string | null }> }>((from, to) =>
     db
       .from("articles")
       .select("title, article_sources(source_title)")
       .eq("website_id", websiteId)
       .gte("created_at", since.toISOString())
+      .order("created_at", { ascending: false })
       .order("id")
       .range(from, to)
   );
-  const titles: string[] = [];
-  for (const row of rows) {
-    titles.push(row.title);
-    for (const s of row.article_sources ?? []) if (s.source_title) titles.push(s.source_title);
-  }
-  return titles;
+  return rows.map((row) => ({
+    title: row.title,
+    sourceTitles: (row.article_sources ?? []).flatMap((s) => (s.source_title ? [s.source_title] : [])),
+  }));
 }
 
 export async function loadTakenSlugs(db: SupabaseClient, websiteId: string): Promise<Set<string>> {
