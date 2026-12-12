@@ -14,6 +14,10 @@ export interface SiteConfig {
   keywords: string[];
   maxDraftsPerRun: number;
   lookbackHours: number;
+  /** Publish drafts that pass the editor check, with no human review. Off when not set. */
+  autoPublish?: boolean;
+  /** With autoPublish: most automation articles published per rolling 24 hours. Default 8. */
+  maxPublishedPerDay?: number;
 }
 
 export interface FeedItem {

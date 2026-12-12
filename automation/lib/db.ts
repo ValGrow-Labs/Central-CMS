@@ -133,6 +133,48 @@ export async function insertDraft(
   return articleId;
 }
 
+/** Automation articles of one website published at or after `since` (any current status). */
+export async function countAutoPublishedSince(db: SupabaseClient, websiteId: string, since: Date): Promise<number> {
+  const { count, error } = await db
+    .from("articles")
+    .select("id", { count: "exact", head: true })
+    .eq("website_id", websiteId)
+    .eq("generation_meta->>created_by", "backend")
+    .gte("published_at", since.toISOString());
+  check(error, "count published articles");
+  return count ?? 0;
+}
+
+export const AUTO_APPROVAL_NOTE = "Automatic: passed the editor check.";
+
+/**
+ * Publishes a saved draft without a human: records an approval with no reviewer, then sets the
+ * status. The database still enforces its rules (current approval, 5-day window).
+ */
+export async function publishAutomatically(db: SupabaseClient, articleId: string, websiteId: string): Promise<void> {
+  const { error: approvalError } = await db.from("approvals").insert({
+    article_id: articleId,
+    reviewer_id: null,
+    decision: "approved",
+    comments: AUTO_APPROVAL_NOTE,
+  });
+  check(approvalError, "approve article");
+  const { error } = await db.from("articles").update({ status: "published" }).eq("id", articleId);
+  check(error, "publish article");
+  const now = new Date().toISOString();
+  // The log is a record only; the article is already live if this insert fails.
+  await db.from("publishing_logs").insert({
+    article_id: articleId,
+    website_id: websiteId,
+    action: "publish",
+    status: "success",
+    idempotency_key: `${articleId}:publish:automatic`,
+    response_details: { from_status: "pending_review", to_status: "published", comment: AUTO_APPROVAL_NOTE },
+    attempted_at: now,
+    completed_at: now,
+  });
+}
+
 export async function recordSeen(db: SupabaseClient, websiteId: string, url: string, outcome: SeenOutcome): Promise<void> {
   const { error } = await db
     .from("automation_seen_items")

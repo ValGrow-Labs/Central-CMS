@@ -1,5 +1,7 @@
-// One automation run: for every site, read its feeds, pick new stories, have Claude draft
-// them, and save the drafts for review. Nothing is published here.
+// One automation run: for every site, read its feeds, pick new stories and have Claude draft
+// them. With autoPublish on (the default in config/sources.ts), a second Claude pass checks each
+// draft and the ones that pass are published at once, up to maxPublishedPerDay per site. Drafts
+// that fail the check, and every draft of a site with autoPublish off, wait on the Review page.
 //
 //   npm run automation                    real run (needs ANTHROPIC_API_KEY)
 //   npm run automation -- --dry-run       calls Claude, prints the drafts, writes nothing
@@ -11,14 +13,17 @@ import { pathToFileURL } from "node:url";
 import { SITE_SOURCES } from "./config/sources.ts";
 import { buildArticleRow } from "./lib/article-row.ts";
 import { DraftOutputError, createClaudeWriter } from "./lib/claude.ts";
+import { createClaudeEditor } from "./lib/editor.ts";
 import {
   acquireLock,
+  countAutoPublishedSince,
   createServiceClient,
   insertDraft,
   loadRecentArticles,
   loadSeenUrls,
   loadSiteContexts,
   loadTakenSlugs,
+  publishAutomatically,
   recordSeen,
   releaseLock,
 } from "./lib/db.ts";
@@ -26,7 +31,17 @@ import { filterBroadItems, selectCandidates } from "./lib/dedupe.ts";
 import { fetchAllFeeds } from "./lib/feeds.ts";
 import { uniqueSlug } from "./lib/slug.ts";
 import { fetchSourceText, isTooThin } from "./lib/source-text.ts";
-import type { DraftWriter, FeedItem, SeenOutcome, SiteConfig, SiteContext } from "./lib/types.ts";
+import type {
+  CheckResult,
+  DraftChecker,
+  DraftInput,
+  DraftOutput,
+  DraftWriter,
+  FeedItem,
+  SeenOutcome,
+  SiteConfig,
+  SiteContext,
+} from "./lib/types.ts";
 
 export interface SiteSummary {
   slug: string;
@@ -37,6 +52,12 @@ export interface SiteSummary {
   offTopic: number;
   tooThin: number;
   drafted: number;
+  /** Drafts that passed the editor check and went live. */
+  published: number;
+  /** Drafts saved for the Review page because they failed the editor check or could not be published. */
+  held: number;
+  /** The site had already published its daily limit, so it was skipped. */
+  limitReached: boolean;
   /** Stories that could not be drafted (errors, refusals, cut-off answers), plus site-level errors. */
   failed: number;
   feedErrors: { feed: string; error: string }[];
@@ -54,6 +75,8 @@ export interface RunSummary {
 export interface RunDeps {
   db: SupabaseClient;
   writer: DraftWriter;
+  /** The editor check for sites with autoPublish. Without it nothing is published. */
+  checker?: DraftChecker;
   fetchImpl?: typeof fetch;
   now?: () => Date;
   log?: (line: string) => void;
@@ -75,9 +98,34 @@ const COVERED_HEADLINES_SENT = 40;
 const CLAUDE_CALLS_PER_DRAFT = 2;
 /** Stories looked at (page fetched) per site per run: at most this many times maxDraftsPerRun. */
 const STORIES_CONSIDERED_PER_DRAFT = 6;
+/** Daily publishing limit per site when the config doesn't set one. */
+const DEFAULT_MAX_PUBLISHED_PER_DAY = 8;
+const DAY_MS = 24 * 3_600_000;
 
 function emptySummary(slug: string): SiteSummary {
-  return { slug, fetched: 0, duplicates: 0, offTopic: 0, tooThin: 0, drafted: 0, failed: 0, feedErrors: [] };
+  return {
+    slug,
+    fetched: 0,
+    duplicates: 0,
+    offTopic: 0,
+    tooThin: 0,
+    drafted: 0,
+    published: 0,
+    held: 0,
+    limitReached: false,
+    failed: 0,
+    feedErrors: [],
+  };
+}
+
+/** Runs the editor check. A missing or failing editor holds the draft; it never stops the run. */
+async function runCheck(checker: DraftChecker | undefined, input: DraftInput, draft: DraftOutput): Promise<CheckResult> {
+  if (!checker) return { passed: false, problems: ["No editor check is set up, so nothing is published automatically."] };
+  try {
+    return await checker(input, draft);
+  } catch (err) {
+    return { passed: false, problems: [`The editor check failed: ${message(err)}`] };
+  }
 }
 
 function siteFailed(s: SiteSummary, feedCount: number): boolean {
@@ -156,6 +204,21 @@ async function runSite(
   const now = deps.now ?? (() => new Date());
   const tag = `[${site.slug}]`;
   try {
+    const autoPublish = config.autoPublish === true;
+    // Drafts this run may make: the per-run limit, and with autoPublish the room left under the
+    // daily publishing limit. A site at its limit is skipped before any feed or Claude call.
+    let room = config.maxDraftsPerRun;
+    if (autoPublish) {
+      const limit = config.maxPublishedPerDay ?? DEFAULT_MAX_PUBLISHED_PER_DAY;
+      const published = await countAutoPublishedSince(deps.db, site.websiteId, new Date(now().getTime() - DAY_MS));
+      room = Math.min(room, Math.max(0, limit - published));
+      if (room === 0) {
+        summary.limitReached = true;
+        log(`${tag} daily limit reached: ${published} of ${limit} published in the last 24 hours, skipped`);
+        return summary;
+      }
+    }
+
     const { items, errors } = await fetchAllFeeds(config.feeds, { fetchImpl: deps.fetchImpl });
     summary.fetched = items.length;
     summary.feedErrors = errors;
@@ -179,10 +242,10 @@ async function runSite(
       limit: Number.POSITIVE_INFINITY,
     });
     summary.duplicates = onTopic.length - fresh.length;
-    // Cost cap: Claude sees at most 2 × maxDraftsPerRun stories per site per run. Thin stories
-    // cost only a page fetch, so they don't use that budget; the wider cap bounds the fetches.
-    const claudeBudget = CLAUDE_CALLS_PER_DRAFT * config.maxDraftsPerRun;
-    const candidates = fresh.slice(0, STORIES_CONSIDERED_PER_DRAFT * config.maxDraftsPerRun);
+    // Cost cap: the writer sees at most 2 × room stories per site per run. Thin stories cost
+    // only a page fetch, so they don't use that budget; the wider cap bounds the fetches.
+    const claudeBudget = CLAUDE_CALLS_PER_DRAFT * room;
+    const candidates = fresh.slice(0, STORIES_CONSIDERED_PER_DRAFT * room);
     let claudeCalls = 0;
 
     const markSeen = async (item: FeedItem, outcome: SeenOutcome) => {
@@ -190,7 +253,7 @@ async function runSite(
     };
 
     for (const item of candidates) {
-      if (abort.error || summary.drafted >= config.maxDraftsPerRun || claudeCalls >= claudeBudget) break;
+      if (abort.error || summary.drafted >= room || claudeCalls >= claudeBudget) break;
       try {
         const sourceText = await fetchSourceText(item.url, { fetchImpl: deps.fetchImpl });
         if (isTooThin(item, sourceText)) {
@@ -221,20 +284,47 @@ async function runSite(
           continue;
         }
         const slug = uniqueSlug(result.draft.title, taken, item.url);
-        const row = buildArticleRow(input, result.draft, slug, result.model);
+        const check = autoPublish ? await runCheck(deps.checker, input, result.draft) : null;
+        const built = buildArticleRow(input, result.draft, slug, result.model);
+        const row = check
+          ? {
+              ...built,
+              generation_meta: {
+                ...(built.generation_meta as Record<string, unknown>),
+                editor_check: { passed: check.passed, problems: check.problems, checked_at: now().toISOString() },
+              },
+            }
+          : built;
         if (opts.dryRun) {
           covered.unshift(result.draft.title.trim());
           summary.drafted++;
           const category = site.categories.find((c) => c.id === row.category_id)?.slug ?? "none";
-          log(`${tag} DRY RUN draft: ${row.title} (/${slug}), category ${category}, from ${item.url}\n${row.content}`);
+          const verdict = check ? `\neditor: ${check.passed ? "would publish" : `would hold (${check.problems.join(" ")})`}` : "";
+          log(`${tag} DRY RUN draft: ${row.title} (/${slug}), category ${category}, from ${item.url}\n${row.content}${verdict}`);
           continue;
         }
-        await insertDraft(deps.db, row, { url: item.url, title: item.title, publisher: item.publisher });
+        const articleId = await insertDraft(deps.db, row, { url: item.url, title: item.title, publisher: item.publisher });
         taken.add(slug);
         covered.unshift(result.draft.title.trim());
         summary.drafted++;
-        log(`${tag} drafted: ${row.title}`);
         await markSeen(item, "drafted");
+        if (!check) {
+          log(`${tag} drafted: ${row.title}`);
+          continue;
+        }
+        if (!check.passed) {
+          summary.held++;
+          log(`${tag} held for review: ${row.title} (${check.problems.join(" ")})`);
+          continue;
+        }
+        try {
+          await publishAutomatically(deps.db, articleId, site.websiteId);
+          summary.published++;
+          log(`${tag} published: ${row.title}`);
+        } catch (err) {
+          summary.held++;
+          log(`${tag} saved but could not publish, left for review: ${row.title}: ${message(err)}`);
+        }
       } catch (err) {
         const kind = classifyFailure(err);
         if (kind === "fatal") {
@@ -301,6 +391,8 @@ function formatSummary(s: SiteSummary): string {
     `too thin ${s.tooThin}`,
     `failed ${s.failed}`,
   ];
+  if (s.published + s.held > 0) parts.splice(3, 0, `published ${s.published}`, `held for review ${s.held}`);
+  if (s.limitReached) parts.unshift("daily limit reached");
   if (s.feedErrors.length) parts.push(`feed errors ${s.feedErrors.length}`);
   return `${s.slug}: ${parts.join(", ")}`;
 }
@@ -321,13 +413,15 @@ async function main(): Promise<void> {
   };
   const db = createServiceClient();
   // Only build the Claude client when a run will use it.
-  const writer: DraftWriter = opts.checkFeeds
-    ? async () => {
+  const client = opts.checkFeeds ? null : new Anthropic();
+  const writer: DraftWriter = client
+    ? createClaudeWriter(client)
+    : async () => {
         throw new Error("not used when checking feeds");
-      }
-    : createClaudeWriter(new Anthropic());
+      };
+  const checker = client ? createClaudeEditor(client) : undefined;
   const started = Date.now();
-  const summary = await runAutomation({ db, writer }, opts);
+  const summary = await runAutomation({ db, writer, checker }, opts);
   if (!summary.skippedLocked && !opts.checkFeeds) {
     for (const site of summary.sites) console.log(formatSummary(site));
     console.log(`Run finished in ${Math.round((Date.now() - started) / 1000)} s${opts.dryRun ? " (dry run, nothing saved)" : ""}.`);

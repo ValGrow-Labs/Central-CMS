@@ -3,7 +3,10 @@
 // `broad: true` marks general-news feeds whose items must match the site's keywords first.
 import type { SiteConfig } from "../lib/types.ts";
 
-const DEFAULTS = { maxDraftsPerRun: 3, lookbackHours: 48 };
+// autoPublish: drafts that pass the automatic editor check go live with no human review (set it
+// to false for a site to send its drafts to the Review page instead). maxPublishedPerDay caps
+// what the automation publishes per site in any 24 hours.
+const DEFAULTS = { maxDraftsPerRun: 3, lookbackHours: 48, autoPublish: true, maxPublishedPerDay: 8 };
 
 const TAHAWULTECH = { name: "TahawulTech", url: "https://www.tahawultech.com/feed/" };
 const INTELLIGENT_CIO = { name: "Intelligent CIO Middle East", url: "https://www.intelligentcio.com/me/feed/" };

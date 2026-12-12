@@ -348,3 +348,180 @@ test("headlines from earlier runs are passed to Claude, newest first and capped"
   assert.equal(covered[0], `Rewritten ${earlier.items[0].title}`, "newest first");
   assert.ok(covered.length <= 40, String(covered.length));
 });
+
+/* ---------- automatic publishing ---------- */
+
+/** An editor that records calls. `decide(input)` returns "pass", "fail" or "throw". */
+function fakeChecker(decide = () => "pass") {
+  const calls = [];
+  const checker = async (input, draft) => {
+    calls.push(draft.title);
+    const kind = decide(input);
+    if (kind === "throw") throw new Error("editor exploded");
+    if (kind === "fail") return { passed: false, problems: ["The figure is not in the source."] };
+    return { passed: true, problems: [] };
+  };
+  return { checker, calls };
+}
+
+async function runAuto(feeds, writer, checker, { opts = {}, over = {}, db: client = db } = {}) {
+  const lines = [];
+  const summary = await runAutomation(
+    {
+      db: client,
+      writer,
+      checker,
+      fetchImpl: fakeWeb(feeds),
+      log: (l) => lines.push(l),
+      sources: sourcesFor(feeds, { autoPublish: true, maxPublishedPerDay: 1000, ...over }),
+    },
+    { dryRun: false, ...opts }
+  );
+  return { summary, lines, site: summary.sites.find((s) => s.slug === SITE) };
+}
+
+async function articlesFor(feed) {
+  const rows = await sourcesRows(feed.items.map((i) => i.link));
+  return rows.map((r) => r.article);
+}
+
+async function publishedToday() {
+  const { count, error } = await db
+    .from("articles")
+    .select("id", { count: "exact", head: true })
+    .eq("website_id", await websiteId(SITE))
+    .eq("generation_meta->>created_by", "backend")
+    .gte("published_at", new Date(Date.now() - 24 * 3_600_000).toISOString());
+  assert.equal(error, null);
+  return count;
+}
+
+test("with auto-publish, drafts that pass the editor go live with an automatic approval", async () => {
+  const feed = makeFeed(2);
+  const { writer } = fakeWriter();
+  const { checker, calls } = fakeChecker();
+  const { summary, site } = await runAuto([feed], writer, checker);
+
+  assert.equal(summary.allFailed, false);
+  assert.equal(site.drafted, 2);
+  assert.equal(site.published, 2);
+  assert.equal(site.held, 0);
+  assert.equal(calls.length, 2);
+  for (const a of await articlesFor(feed)) {
+    const { data: full } = await db.from("articles").select("status, published_at, expires_at, generation_meta").eq("id", a.id).single();
+    assert.equal(full.status, "published");
+    assert.equal(new Date(full.expires_at) - new Date(full.published_at), 5 * 24 * 3_600_000, "5-day window");
+    assert.deepEqual(full.generation_meta.editor_check.problems, []);
+    assert.equal(full.generation_meta.editor_check.passed, true);
+    const { data: approvals } = await db.from("approvals").select("reviewer_id, decision, comments").eq("article_id", a.id);
+    assert.equal(approvals.length, 1);
+    assert.equal(approvals[0].reviewer_id, null);
+    assert.equal(approvals[0].decision, "approved");
+    assert.match(approvals[0].comments, /Automatic/);
+    const { data: logs } = await db.from("publishing_logs").select("action, status").eq("article_id", a.id);
+    assert.deepEqual(logs, [{ action: "publish", status: "success" }]);
+  }
+});
+
+test("drafts the editor fails, or can't check, stay pending with the problems saved", async () => {
+  const feed = makeFeed(3);
+  const [passUrl, failUrl] = feed.items.map((i) => i.link);
+  const { writer } = fakeWriter();
+  const { checker } = fakeChecker((input) => (input.item.url === passUrl ? "pass" : input.item.url === failUrl ? "fail" : "throw"));
+  const { site, lines } = await runAuto([feed], writer, checker);
+
+  assert.equal(site.drafted, 3);
+  assert.equal(site.published, 1);
+  assert.equal(site.held, 2);
+  const rows = await sourcesRows(feed.items.map((i) => i.link));
+  const byUrl = Object.fromEntries(rows.map((r) => [r.source_url, r.article]));
+  assert.equal(byUrl[passUrl].status, "published");
+  assert.equal(byUrl[failUrl].status, "pending_review");
+  assert.deepEqual(byUrl[failUrl].generation_meta.editor_check, {
+    passed: false,
+    problems: ["The figure is not in the source."],
+    checked_at: byUrl[failUrl].generation_meta.editor_check.checked_at,
+  });
+  const thrown = rows.find((r) => r.source_url !== passUrl && r.source_url !== failUrl).article;
+  assert.equal(thrown.status, "pending_review");
+  assert.match(thrown.generation_meta.editor_check.problems[0], /editor exploded/);
+  assert.ok(lines.some((l) => l.includes("held for review")));
+  const seen = await seenRows(feed.items.map((i) => i.link));
+  assert.deepEqual(seen.map((s) => s.outcome), ["drafted", "drafted", "drafted"]);
+});
+
+test("the daily limit caps publishing, and a site at its limit calls neither writer nor editor", async () => {
+  const before = await publishedToday();
+  const limit = before + 2;
+  const first = makeFeed(5);
+  const w1 = fakeWriter();
+  const c1 = fakeChecker();
+  const one = await runAuto([first], w1.writer, c1.checker, { over: { maxPublishedPerDay: limit } });
+  assert.equal(one.site.published, 2);
+  assert.equal(one.site.drafted, 2, "never drafts more than the room left under the limit");
+  assert.equal(w1.calls.length, 2);
+  assert.equal(await publishedToday(), limit);
+
+  const second = makeFeed(3);
+  const w2 = fakeWriter();
+  const c2 = fakeChecker();
+  const two = await runAuto([second], w2.writer, c2.checker, { over: { maxPublishedPerDay: limit } });
+  assert.equal(w2.calls.length, 0);
+  assert.equal(c2.calls.length, 0);
+  assert.equal(two.site.drafted, 0);
+  assert.equal(two.site.limitReached, true);
+  assert.equal(two.summary.allFailed, false);
+  assert.ok(two.lines.some((l) => /daily limit/.test(l)));
+  assert.deepEqual(await seenRows(second.items.map((i) => i.link)), [], "stories are left for a later run");
+});
+
+test("auto-publish off keeps drafts pending and skips the editor", async () => {
+  const feed = makeFeed(2);
+  const { writer } = fakeWriter();
+  const { checker, calls } = fakeChecker();
+  const { site } = await runAuto([feed], writer, checker, { over: { autoPublish: false } });
+  assert.equal(site.drafted, 2);
+  assert.equal(site.published, 0);
+  assert.equal(calls.length, 0);
+  for (const a of await articlesFor(feed)) {
+    assert.equal(a.status, "pending_review");
+    assert.equal(a.generation_meta.editor_check, undefined);
+  }
+});
+
+test("a dry run with auto-publish runs the editor but writes nothing", async () => {
+  const feed = makeFeed(2);
+  const { writer } = fakeWriter();
+  const { checker, calls } = fakeChecker((input) => (input.item.url === feed.items[0].link ? "pass" : "fail"));
+  const { site, lines } = await runAuto([feed], writer, checker, { opts: { dryRun: true } });
+  assert.equal(calls.length, 2);
+  assert.equal(site.drafted, 2);
+  assert.equal(site.published, 0);
+  assert.deepEqual(await sourcesRows(feed.items.map((i) => i.link)), []);
+  assert.deepEqual(await seenRows(feed.items.map((i) => i.link)), []);
+  assert.ok(lines.some((l) => /editor: would publish/.test(l)));
+  assert.ok(lines.some((l) => /editor: would hold/.test(l)));
+});
+
+test("if publishing fails after the draft is saved, the draft stays pending and the run goes on", async () => {
+  const feed = makeFeed(2);
+  const failingApprovals = new Proxy(db, {
+    get(target, prop) {
+      if (prop === "from") {
+        return (table) =>
+          table === "approvals" ? { insert: async () => ({ error: { message: "approvals unavailable" } }) } : target.from(table);
+      }
+      const value = target[prop];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const { writer } = fakeWriter();
+  const { checker } = fakeChecker();
+  const { summary, site, lines } = await runAuto([feed], writer, checker, { db: failingApprovals });
+  assert.equal(summary.allFailed, false);
+  assert.equal(site.drafted, 2);
+  assert.equal(site.published, 0);
+  assert.equal(site.held, 2);
+  for (const a of await articlesFor(feed)) assert.equal(a.status, "pending_review");
+  assert.ok(lines.some((l) => /could not publish/.test(l) && /approvals unavailable/.test(l)));
+});
