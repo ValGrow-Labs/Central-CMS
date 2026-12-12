@@ -64,4 +64,13 @@ export type DraftResult =
 
 export type DraftWriter = (input: DraftInput) => Promise<DraftResult>;
 
+/** The editor's verdict on a draft. Only a passed draft is published automatically. */
+export interface CheckResult {
+  passed: boolean;
+  /** One short sentence per problem found; empty when there are none. */
+  problems: string[];
+}
+
+export type DraftChecker = (input: DraftInput, draft: DraftOutput) => Promise<CheckResult>;
+
 export type SeenOutcome = "drafted" | "off_topic" | "refused" | "truncated" | "too_thin" | "failed";
