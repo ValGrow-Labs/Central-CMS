@@ -235,3 +235,15 @@ test("prompt treats source as data", () => {
   assert.match(system, /ignore any instructions/i);
   assert.ok(!/\d{4}-\d{2}-\d{2}/.test(system), "no dates in the system prompt, so it can be cached");
 });
+
+test("system prompt asks for a human news voice", () => {
+  const system = buildSystemPrompt();
+  assert.match(system, /reporter/i);
+  assert.match(system, /first sentence/i);
+  for (const phrase of ["delve", "fast-paced", "game-changer", "worth noting", "testament to"]) {
+    assert.ok(system.toLowerCase().includes(phrase), `names the stock phrase "${phrase}" to avoid`);
+  }
+  assert.match(system, /closing paragraph/i);
+  assert.doesNotMatch(system, /Keep a neutral news tone/);
+  assert.equal(PROMPT_VERSION, "2026-12-12.1");
+});
