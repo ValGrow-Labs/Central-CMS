@@ -61,8 +61,10 @@ Every 2 hours (a Coolify scheduled task), `npm run automation` does this for eac
 5. Publishes the drafts that pass, at most 8 per website in any 24 hours. Drafts that fail wait
    on the Review page with the editor's reasons.
 
-Each automatic publish is recorded as an approval with no reviewer, so the database rule that
-nothing goes live without a current approval still holds. To send a website's drafts to the
+Each automatic publish is recorded as an approval with no reviewer (comment "Automatic: passed
+the editor check."). The database still refuses to publish anything without a current approval,
+but for these articles the approval comes from the editor check, not a person. The article body carries
+no links; only the source credit links out. To send a website's drafts to the
 Review page instead, set `autoPublish: false` for it in `automation/config/sources.ts`; the
 daily limit is `maxPublishedPerDay` there. Published articles stay public for 5 days, and the
 daily `npm run cleanup` deletes them after that.

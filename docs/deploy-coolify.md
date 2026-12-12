@@ -195,7 +195,8 @@ Without it the website works exactly as before. If the CMS is down, the website 
 what it last fetched for up to an hour, and its pages never wait more than 3 seconds for the CMS.
 New CMS articles appear within about a minute; expired ones disappear the same way.
 
-Check it: open the website's article list and look for the article you published in step 11.
+Check it: open the website's article list and look for an article the automation published in
+step 10 or 11.
 
 ---
 

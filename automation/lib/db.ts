@@ -160,7 +160,17 @@ export async function publishAutomatically(db: SupabaseClient, articleId: string
   });
   check(approvalError, "approve article");
   const { error } = await db.from("articles").update({ status: "published" }).eq("id", articleId);
-  check(error, "publish article");
+  if (error) {
+    // Withdraw the approval: the latest decision wins, so nobody can publish this draft in one
+    // click believing it was reviewed, and the Review page shows it as needing a look.
+    await db.from("approvals").insert({
+      article_id: articleId,
+      reviewer_id: null,
+      decision: "changes_requested",
+      comments: `It could not be published automatically (${error.message}). Review it before publishing.`,
+    });
+    throw new Error(`publish article: ${error.message}`);
+  }
   const now = new Date().toISOString();
   // The log is a record only; the article is already live if this insert fails.
   await db.from("publishing_logs").insert({

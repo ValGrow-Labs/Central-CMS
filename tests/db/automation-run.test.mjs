@@ -525,3 +525,63 @@ test("if publishing fails after the draft is saved, the draft stays pending and 
   for (const a of await articlesFor(feed)) assert.equal(a.status, "pending_review");
   assert.ok(lines.some((l) => /could not publish/.test(l) && /approvals unavailable/.test(l)));
 });
+
+test("auto-published articles carry no links in the body, only the source credit", async () => {
+  const feed = makeFeed(1);
+  const base = fakeWriter();
+  const writer = async (input) => {
+    const result = await base.writer(input);
+    result.draft.content_html = '<p>Sign up at <a href="https://spam.example/offer">this page</a> today.</p>';
+    return result;
+  };
+  const seen = [];
+  const checker = async (_input, draft) => {
+    seen.push(draft.content_html);
+    return { passed: true, problems: [] };
+  };
+  await runAuto([feed], writer, checker);
+  assert.deepEqual(seen, ["<p>Sign up at this page today.</p>"], "the editor checks the body without links");
+  const [article] = await articlesFor(feed);
+  const { data } = await db.from("articles").select("status, content").eq("id", article.id).single();
+  assert.equal(data.status, "published");
+  assert.ok(!data.content.includes("spam.example"));
+  assert.equal(data.content.match(/<a /g).length, 1, "only the source credit links out");
+});
+
+test("if the status update fails after the approval, the approval is withdrawn", async () => {
+  const feed = makeFeed(1);
+  const failingUpdate = new Proxy(db, {
+    get(target, prop) {
+      if (prop === "from") {
+        return (table) => {
+          const real = target.from(table);
+          if (table !== "articles") return real;
+          return new Proxy(real, {
+            get(t, p) {
+              if (p === "update") return () => ({ eq: async () => ({ error: { message: "articles update failed" } }) });
+              const v = t[p];
+              return typeof v === "function" ? v.bind(t) : v;
+            },
+          });
+        };
+      }
+      const value = target[prop];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const { writer } = fakeWriter();
+  const { checker } = fakeChecker();
+  const { site, lines } = await runAuto([feed], writer, checker, { db: failingUpdate });
+  assert.equal(site.published, 0);
+  assert.equal(site.held, 1);
+  const [article] = await articlesFor(feed);
+  assert.equal(article.status, "pending_review");
+  const { data: approvals } = await db
+    .from("approvals")
+    .select("decision, comments")
+    .eq("article_id", article.id)
+    .order("reviewed_at", { ascending: false });
+  assert.equal(approvals[0].decision, "changes_requested", "the latest decision blocks a one-click publish");
+  assert.match(approvals[0].comments, /could not be published automatically/i);
+  assert.ok(lines.some((l) => /could not publish/.test(l) && /articles update failed/.test(l)));
+});

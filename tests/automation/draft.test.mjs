@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeArticleHtml } from "../../automation/lib/html.ts";
+import { sanitizeArticleHtml, unwrapLinks } from "../../automation/lib/html.ts";
 import { fetchSourceText, isTooThin } from "../../automation/lib/source-text.ts";
 import {
   PROMPT_VERSION,
@@ -253,4 +253,12 @@ test("system prompt forbids adding what the source doesn't say, even when it see
   assert.match(system, /even when it seems obviously true/i);
   assert.match(system, /strength of (the|each) claim/i);
   assert.match(system, /stay vague/i);
+});
+
+test("unwrapLinks keeps the link text and drops every link", () => {
+  assert.equal(
+    unwrapLinks('<p>Register at <a href="https://spam.example/x">our site</a> or <A HREF="https://b.test">here</A >.</p>'),
+    "<p>Register at our site or here.</p>"
+  );
+  assert.equal(unwrapLinks("<p>No links</p>"), "<p>No links</p>");
 });

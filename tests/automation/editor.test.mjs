@@ -155,3 +155,18 @@ test("editor sends the agreed request to Claude", async () => {
   assert.equal(params.system, buildEditorSystemPrompt());
   assert.deepEqual(params.messages, [{ role: "user", content: buildEditorMessage(input, draft()) }]);
 });
+
+test("all yes but a listed problem still holds the draft", () => {
+  const result = interpretEditorResponse(reply(verdict({ problems: ["The draft says Dubai; the source names no city."] })));
+  assert.deepEqual(result, { passed: false, problems: ["The draft says Dubai; the source names no city."] });
+});
+
+test("the editor sees the search title and description, and they are scanned for stock phrases", async () => {
+  const msg = buildEditorMessage(input, draft({ seo_title: "Acme raises $12M led by Fund X", meta_description: "Acme's round was led by Fund X." }));
+  assert.ok(msg.includes("SEO title: Acme raises $12M led by Fund X"));
+  assert.ok(msg.includes("Meta description: Acme's round was led by Fund X."));
+  const client = fakeClient(() => reply(verdict()));
+  const result = await createClaudeEditor(client)(input, draft({ meta_description: "A game-changer for Riyadh software." }));
+  assert.equal(result.passed, false);
+  assert.equal(client.calls.length, 0);
+});

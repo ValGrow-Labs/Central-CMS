@@ -29,6 +29,7 @@ import {
 } from "./lib/db.ts";
 import { filterBroadItems, selectCandidates } from "./lib/dedupe.ts";
 import { fetchAllFeeds } from "./lib/feeds.ts";
+import { unwrapLinks } from "./lib/html.ts";
 import { uniqueSlug } from "./lib/slug.ts";
 import { fetchSourceText, isTooThin } from "./lib/source-text.ts";
 import type {
@@ -284,8 +285,10 @@ async function runSite(
           continue;
         }
         const slug = uniqueSlug(result.draft.title, taken, item.url);
-        const check = autoPublish ? await runCheck(deps.checker, input, result.draft) : null;
-        const built = buildArticleRow(input, result.draft, slug, result.model);
+        // A published article keeps only the source credit as a link (added by buildArticleRow).
+        const draft = autoPublish ? { ...result.draft, content_html: unwrapLinks(result.draft.content_html) } : result.draft;
+        const check = autoPublish ? await runCheck(deps.checker, input, draft) : null;
+        const built = buildArticleRow(input, draft, slug, result.model);
         const row = check
           ? {
               ...built,
