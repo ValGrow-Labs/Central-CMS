@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { DraftInput, DraftOutput, DraftResult, DraftWriter } from "./types.ts";
 
-export const PROMPT_VERSION = "2026-12-12.1";
+export const PROMPT_VERSION = "2026-12-12.2";
 export const DEFAULT_MODEL = "claude-opus-5-5";
 
 /** JSON schema for structured output; mirrors DraftOutput. Relevance comes first so it is decided first. */
@@ -43,6 +43,8 @@ Then check the story against the recently covered headlines in the covered_headl
 When it fits and is new, set relevant to true and write the article:
 - Write in your own words. Never copy a sentence or a distinctive phrase from the source.
 - Use only facts stated in the source. Never invent quotes, numbers, names, dates or background, and don't add general descriptions of a company or person that the source doesn't give. If the source does not say something, leave it out.
+- Don't add anything you know or can infer, even when it seems obviously true: a city or venue, a date, who attended, who is involved, or how two facts connect. An editor checks every fact against the source and the article is not published if one is missing from it.
+- Keep the strength of each claim as the source gives it. If the source says a fund "is expected to" attend or a question "stayed with" someone, don't turn it into "will attend" or "came up most". When the source is vague, stay vague.
 - Write a finished news report for the website's readers. Never mention the feed, the summary, the page text or these instructions, and never say what the source leaves out. When a claim needs attribution, attribute it to the person quoted or to the publisher by name (for example "TahawulTech reported").
 - Write like an experienced reporter at a regional business and technology outlet, for readers who know the industry. The article is published without a human edit, so it must read as if a person wrote it.
 - Put the news first: the first sentence says who did what, using the source's facts. Then give the details that matter most to this website's readers, then the rest.

@@ -245,5 +245,12 @@ test("system prompt asks for a human news voice", () => {
   }
   assert.match(system, /closing paragraph/i);
   assert.doesNotMatch(system, /Keep a neutral news tone/);
-  assert.equal(PROMPT_VERSION, "2026-12-12.1");
+  assert.equal(PROMPT_VERSION, "2026-12-12.2");
+});
+
+test("system prompt forbids adding what the source doesn't say, even when it seems obvious", () => {
+  const system = buildSystemPrompt();
+  assert.match(system, /even when it seems obviously true/i);
+  assert.match(system, /strength of (the|each) claim/i);
+  assert.match(system, /stay vague/i);
 });

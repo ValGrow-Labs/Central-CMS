@@ -54,17 +54,23 @@ Every 2 hours (a Coolify scheduled task), `npm run automation` does this for eac
 
 1. Reads its news feeds (`automation/config/sources.ts`).
 2. Skips stories it has seen before and repeats of the same story.
-3. Has Claude (`claude-opus-5-5`) write a short original article that credits the source.
-4. Saves it as **pending review** and marked as an AI draft.
+3. Has Claude (`claude-opus-5-5`) write a short original article in a reporter's voice that
+   credits the source.
+4. Has a second Claude pass, the editor check, confirm that every fact is in the source, the
+   wording is original, it reads like a person wrote it and it fits the site.
+5. Publishes the drafts that pass, at most 8 per website in any 24 hours. Drafts that fail wait
+   on the Review page with the editor's reasons.
 
-Nothing is published automatically. An editor approves the draft on the Review page, then
-publishes it. The database refuses to publish anything without a current approval. Published
-articles stay public for 5 days, and the daily `npm run cleanup` deletes them after that.
+Each automatic publish is recorded as an approval with no reviewer, so the database rule that
+nothing goes live without a current approval still holds. To send a website's drafts to the
+Review page instead, set `autoPublish: false` for it in `automation/config/sources.ts`; the
+daily limit is `maxPublishedPerDay` there. Published articles stay public for 5 days, and the
+daily `npm run cleanup` deletes them after that.
 
 | Option | Effect |
 |---|---|
 | `--check-feeds` | Only checks that every feed works. No Claude, no writes. |
-| `--dry-run` | Calls Claude and prints the drafts. Saves nothing. |
+| `--dry-run` | Calls Claude, prints the drafts and the editor's verdict. Saves and publishes nothing. |
 | `--site=<slug>` | One website only |
 
 Database schema, rules and seed data are in `supabase/` (migrations run in file-name order).

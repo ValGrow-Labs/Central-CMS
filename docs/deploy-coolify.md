@@ -120,8 +120,10 @@ In the CMS application, open **Scheduled Tasks** and add two:
 | News automation | `npm run automation` | `0 */2 * * *` | `1800` |
 | Cleanup | `npm run cleanup` | `0 3 * * *` | `300` |
 
-The times use the server's timezone. The automation only creates drafts waiting for review.
-Nothing reaches the websites until someone approves and publishes it in the CMS.
+The times use the server's timezone. Each run publishes the drafts that pass the automatic
+editor check, at most 8 per website in any 24 hours. Drafts that fail the check wait on the
+Review page. To review a website's articles by hand instead, set `autoPublish: false` for it in
+`automation/config/sources.ts` and redeploy.
 
 ## 10. Try the automation by hand
 
@@ -141,30 +143,34 @@ site still has other working feeds. Then:
 npm run automation -- --dry-run --site=gulf-saas-review
 ```
 
-This calls Claude and prints the drafts without saving them. It costs a few cents. If the
-drafts look right, do a real run:
+This calls Claude and prints the drafts, each followed by the editor's verdict
+(`editor: would publish` or `editor: would hold (...)`), without saving or publishing anything.
+It costs a few cents. If the drafts look right, do a real run. It publishes the drafts that pass:
 
 ```sh
 npm run automation
 ```
 
 It ends with one line per site, for example
-`gulf-saas-review: fetched 154, not new 70, drafted 3, off topic 1, too thin 0, failed 0`.
+`gulf-saas-review: fetched 154, not new 70, drafted 3, published 2, held for review 1, off topic 1, too thin 0, failed 0`.
+A website that already published its daily limit shows `daily limit reached` and is skipped.
 
 If a scheduled run finds another run still going, it prints
 `Another run is in progress; exiting.` That's expected.
 
-## 11. Check the Review page
+## 11. Check what was published
 
-Open `https://cms.<domain>/review`. The new drafts show as **AI draft (claude-opus-5-5)**,
-each with a link to its source. Approve one, publish it, and check that it appears at:
+The published articles appear at:
 
 ```
 https://cms.<domain>/api/public/articles?website=gulf-saas-review
 ```
 
+Drafts the editor held show on `https://cms.<domain>/review` as **AI draft
+(claude-opus-5-5)**, each with a link to its source. Approve and publish one there if it is fine.
+
 Published articles stay public for **5 days**. The daily cleanup then deletes them, together
-with AI drafts that nobody reviewed within 5 days.
+with held drafts that nobody reviewed within 5 days.
 
 ## 12. Connect the five websites
 
